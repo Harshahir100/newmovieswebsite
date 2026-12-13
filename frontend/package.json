@@ -11,13 +11,15 @@
   },
   "dependencies": {
     "axios": "^1.21.1",
+    "hls.js": "^1.7.5",
     "libvlc-wasm": "^0.2.0",
-    "lucide-react": "^1.84.0",
+    "lucide-react": "^1.91.0",
     "movi-player": "^0.4.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.5",
-    "shaka-player": "^5.3.0"
+    "react-router-dom": "^7.18.7",
+    "shaka-player": "^5.3.0",
+    "video.js": "^8.24.2"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

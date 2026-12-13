@@ -93,7 +93,12 @@ export default function Header({ onSearchClick }) {
       active:
         isActive("/categories") || location.pathname.startsWith("/browse"),
     },
-    { label: "Live TV", icon: Radio, soon: "Live TV" },
+    {
+      label: "Live TV",
+      icon: Radio,
+      path: "/live-tv",
+      active: isActive("/live-tv"),
+    },
   ];
 
   // Mobile / tablet drawer

@@ -1,12 +1,14 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
+import compression from "compression"; // Added for Live TV bandwidth optimization
 import crypto from "node:crypto";
 import dns from "node:dns/promises";
 import net from "node:net";
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
 import discoverRoutes from "./routes/discover.js";
+import liveRoutes from "./routes/liveRoutes.js"; // Live TV Routes import kiye
 
 const app = express();
 const PORT = Number(process.env.PORT || 5000);
@@ -21,8 +23,9 @@ const MAX_CACHE_ENTRIES = Number(process.env.MAX_CACHE_ENTRIES || 2000);
 const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
 const FFPROBE = process.env.FFPROBE_PATH || "ffprobe";
 
-
-// CORS must be registered before API routes.
+// ==========================================
+// CORS CONFIGURATION
+// ==========================================
 const allowedOrigins = [
   'http://localhost:5173',
   'https://localhost:5173',
@@ -30,11 +33,9 @@ const allowedOrigins = [
   'https://10.57.155.58:5173',
   "https://www.vegafilms.in",
   "https://vegafilms.in",
-
   // iOS (Capacitor)
   "capacitor://localhost",
   "ionic://localhost",
-
   ...(process.env.FRONTEND_URL || "")
     .split(",")
     .map(origin => origin.trim())
@@ -53,11 +54,19 @@ app.use(cors({
   allowedHeaders: ["Content-Type", "Authorization"],
 }));
 
+// Enable compression for better bandwidth usage (JSON responses)
+app.use(compression());
 app.use(express.json({ limit: "1mb" }));
 
-// Discover route must be registered after CORS middleware.
+// ==========================================
+// ROUTES REGISTRATION
+// ==========================================
 app.use("/api", discoverRoutes);
+app.use("/api/live", liveRoutes); // Live TV API endpoints
 
+// ==========================================
+// ADDONS SETUP
+// ==========================================
 function loadAddons() {
   return Object.keys(process.env)
     .filter(k => /^ADDON_\d+$/.test(k))
@@ -88,6 +97,9 @@ function loadAddons() {
 
 const ADDONS = loadAddons();
 
+// ==========================================
+// CACHE UTILITIES
+// ==========================================
 class TTLCache {
   constructor(max = MAX_CACHE_ENTRIES) {
     this.max = max;
@@ -155,6 +167,9 @@ async function fetchJSON(url, timeout = 15000) {
   return r.json();
 }
 
+// ==========================================
+// TMDB HELPERS
+// ==========================================
 async function tmdb(endpoint, params = {}) {
   if (!TMDB_KEY) {
     throw new Error("TMDB_API_KEY missing in backend/.env");
@@ -194,8 +209,9 @@ function formatMedia(m, type) {
   };
 }
 
-// ---------- Addons (no retry, hard deadline) ----------
-
+// ==========================================
+// ADDON STREAM FETCHING
+// ==========================================
 async function fetchAddon(addon, kind, id) {
   const url = `${addon.base}/stream/${kind}/${encodeURIComponent(id).replace(/%3A/gi, ":")}.json`;
 
@@ -230,14 +246,9 @@ async function fetchAllStreams(kind, id) {
   return flat;
 }
 
-const QUALITY_ORDER = {
-  "2160p": 0,
-  "1080p": 1,
-  "720p": 2,
-  "480p": 3,
-  "Unknown": 4
-};
-
+// ==========================================
+// METADATA PARSING
+// ==========================================
 function metadata(s) {
   const h = s.behaviorHints || {};
   const filename = h.filename || s.filename || "";
@@ -348,6 +359,9 @@ function metadata(s) {
   };
 }
 
+// ==========================================
+// TOKEN MANAGEMENT
+// ==========================================
 function purgeTokens() {
   const now = Date.now();
 
@@ -356,6 +370,9 @@ function purgeTokens() {
   }
 }
 
+// ==========================================
+// NETWORK VALIDATION
+// ==========================================
 async function isPublicHost(host) {
   if (dnsCache.get(host) !== undefined) return dnsCache.get(host);
 
@@ -454,6 +471,9 @@ async function validatePlaybackURL(value) {
   return u;
 }
 
+// ==========================================
+// STREAM RESULT BUILDER
+// ==========================================
 async function buildResults(raw, title) {
   purgeTokens();
 
@@ -476,12 +496,9 @@ async function buildResults(raw, title) {
   for (const stream of unique) {
     const meta = metadata(stream);
 
-    // H.264/AVC aur HEVC/H.265 dono allow.
-    // Sirf AV1 skip (browser me mostly unsupported).
     const codecs = meta.codec || [];
     if (codecs.includes("AV1")) continue;
 
-    // TorBox cached flag forward (addon alag-alag naam bhej sakta hai)
     const cached = Boolean(
       stream.behaviorHints?.cached ??
       stream.cached ??
@@ -507,12 +524,6 @@ async function buildResults(raw, title) {
     });
   }
 
-  // Sort priority:
-  //   0 = cached + H.264
-  //   1 = H.264
-  //   2 = cached + HEVC
-  //   3 = HEVC
-  //   4 = baaki (unknown codec)
   const rank = (s) => {
     const h264 = s.codec?.includes("H.264");
     const hevc = s.codec?.includes("HEVC");
@@ -561,17 +572,14 @@ async function resolveMedia(type, id) {
 }
 
 // ==========================================
-// DETAILS ROUTES
+// API ROUTES (DETAILS & SEARCH)
 // ==========================================
-
 async function sendDetails(type, req, res) {
   try {
     const id = Number(req.params.id);
 
     if (!Number.isInteger(id) || id <= 0) {
-      return res.status(400).json({
-        error: "Invalid TMDB ID"
-      });
+      return res.status(400).json({ error: "Invalid TMDB ID" });
     }
 
     const d = await tmdb(`${type}/${id}`, {
@@ -590,13 +598,8 @@ async function sendDetails(type, req, res) {
   }
 }
 
-app.get("/api/movie/:id/details", (req, res) =>
-  sendDetails("movie", req, res)
-);
-
-app.get("/api/tv/:id/details", (req, res) =>
-  sendDetails("tv", req, res)
-);
+app.get("/api/movie/:id/details", (req, res) => sendDetails("movie", req, res));
+app.get("/api/tv/:id/details", (req, res) => sendDetails("tv", req, res));
 
 app.get("/api/health", (req, res) =>
   res.json({
@@ -618,9 +621,7 @@ app.get("/api/search", async (req, res) => {
     }
 
     if (!["movie", "tv", "multi"].includes(type)) {
-      return res.status(400).json({
-        error: "type must be movie, tv or multi"
-      });
+      return res.status(400).json({ error: "type must be movie, tv or multi" });
     }
 
     const data = await tmdb(`search/${type}`, {
@@ -631,80 +632,44 @@ app.get("/api/search", async (req, res) => {
     });
 
     const results = (data.results || [])
-      .filter(m =>
-        type !== "multi" ||
-        ["movie", "tv"].includes(m.media_type)
-      )
-      .map(m =>
-        formatMedia(
-          m,
-          type === "multi" ? m.media_type : type
-        )
-      );
+      .filter(m => type !== "multi" || ["movie", "tv"].includes(m.media_type))
+      .map(m => formatMedia(m, type === "multi" ? m.media_type : type));
 
     res.json({ results });
   } catch (e) {
-    res.status(502).json({
-      error: e.message,
-      results: []
-    });
+    res.status(502).json({ error: e.message, results: [] });
   }
 });
-
 
 app.get("/api/trending", async (req, res) => {
   try {
     const type = req.query.type === "tv" ? "tv" : "movie";
-
     const allowed = type === "movie"
       ? ["popular", "top_rated", "upcoming", "now_playing"]
       : ["popular", "top_rated", "airing_today", "on_the_air"];
 
-    const category = allowed.includes(req.query.category)
-      ? req.query.category
-      : "popular";
+    const category = allowed.includes(req.query.category) ? req.query.category : "popular";
 
-    const params = {
-      language: "en-US",
-      page: 1,
-    };
-
-    // India-specific upcoming movie releases
-    if (type === "movie" && category === "upcoming") {
-      params.region = "IN";
-    }
+    const params = { language: "en-US", page: 1 };
+    if (type === "movie" && category === "upcoming") params.region = "IN";
 
     const d = await tmdb(`${type}/${category}`, params);
-
-    const results = (d.results || []).map(m =>
-      formatMedia(m, type)
-    );
+    const results = (d.results || []).map(m => formatMedia(m, type));
 
     res.json({ results });
-
   } catch (e) {
     console.error("Trending API error:", e.message);
-
-    res.status(502).json({
-      error: e.message,
-      results: [],
-    });
+    res.status(502).json({ error: e.message, results: [] });
   }
 });
-
 
 app.get("/api/tv/:id/seasons", async (req, res) => {
   try {
     const d = await tmdb(`tv/${Number(req.params.id)}`);
-
     res.json({
       seasons: (d.seasons || [])
         .filter(s => s.season_number > 0)
-        .map(s => ({
-          number: s.season_number,
-          name: s.name,
-          episodes: s.episode_count
-        }))
+        .map(s => ({ number: s.season_number, name: s.name, episodes: s.episode_count }))
     });
   } catch (e) {
     res.status(502).json({ error: e.message });
@@ -713,10 +678,7 @@ app.get("/api/tv/:id/seasons", async (req, res) => {
 
 app.get("/api/tv/:id/season/:season", async (req, res) => {
   try {
-    const d = await tmdb(
-      `tv/${Number(req.params.id)}/season/${Number(req.params.season)}`
-    );
-
+    const d = await tmdb(`tv/${Number(req.params.id)}/season/${Number(req.params.season)}`);
     res.json({
       episodes: (d.episodes || []).map(e => ({
         number: e.episode_number,
@@ -732,15 +694,14 @@ app.get("/api/tv/:id/season/:season", async (req, res) => {
   }
 });
 
+// ==========================================
+// STREAM ROUTES
+// ==========================================
 app.get("/api/movie/:id/streams", async (req, res) => {
   try {
     const id = Number(req.params.id);
-
     if (!Number.isInteger(id) || id <= 0) {
-      return res.status(400).json({
-        error: "Invalid TMDB ID",
-        streams: []
-      });
+      return res.status(400).json({ error: "Invalid TMDB ID", streams: [] });
     }
 
     const { details, imdb } = await resolveMedia("movie", id);
@@ -753,10 +714,7 @@ app.get("/api/movie/:id/streams", async (req, res) => {
       streams: await buildResults(raw, details.title)
     });
   } catch (e) {
-    res.status(e.status || 502).json({
-      error: e.message,
-      streams: []
-    });
+    res.status(e.status || 502).json({ error: e.message, streams: [] });
   }
 });
 
@@ -767,27 +725,16 @@ app.get("/api/tv/:id/streams", async (req, res) => {
     const episode = Number(req.query.episode || 1);
 
     if (
-      !Number.isInteger(id) ||
-      id <= 0 ||
-      !Number.isInteger(season) ||
-      season < 1 ||
-      !Number.isInteger(episode) ||
-      episode < 1
+      !Number.isInteger(id) || id <= 0 ||
+      !Number.isInteger(season) || season < 1 ||
+      !Number.isInteger(episode) || episode < 1
     ) {
-      return res.status(400).json({
-        error: "Invalid series, season or episode",
-        streams: []
-      });
+      return res.status(400).json({ error: "Invalid series, season or episode", streams: [] });
     }
 
     const { details, imdb } = await resolveMedia("tv", id);
-    const raw = await fetchAllStreams(
-      "series",
-      `${imdb}:${season}:${episode}`
-    );
-
-    const title =
-      `${details.name} S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
+    const raw = await fetchAllStreams("series", `${imdb}:${season}:${episode}`);
+    const title = `${details.name} S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
 
     res.json({
       title,
@@ -798,23 +745,18 @@ app.get("/api/tv/:id/streams", async (req, res) => {
       streams: await buildResults(raw, title)
     });
   } catch (e) {
-    res.status(e.status || 502).json({
-      error: e.message,
-      streams: []
-    });
+    res.status(e.status || 502).json({ error: e.message, streams: [] });
   }
 });
 
 // ==========================================
-// Upstream helpers
+// UPSTREAM & PLAYBACK HELPERS
 // ==========================================
-
 async function upstream(url, method, headers = {}, redirects = 5) {
   let current = url;
 
   for (let i = 0; i <= redirects; i++) {
     await validatePlaybackURL(current);
-
     const r = await fetch(current, {
       method,
       headers,
@@ -826,27 +768,20 @@ async function upstream(url, method, headers = {}, redirects = 5) {
       const loc = r.headers.get("location");
       await r.body?.cancel();
 
-      if (!loc) {
-        throw new Error("Redirect without location");
-      }
-
+      if (!loc) throw new Error("Redirect without location");
       current = new URL(loc, current).href;
       continue;
     }
-
     return r;
   }
-
   throw new Error("Too many redirects");
 }
 
-// Redirect chain ek baar follow karke final CDN url cache karo.
 async function resolveFinal(url, redirects = 5) {
   let cur = url;
 
   for (let i = 0; i <= redirects; i++) {
     await validatePlaybackURL(cur);
-
     const r = await fetch(cur, {
       method: "GET",
       headers: { Range: "bytes=0-0" },
@@ -858,22 +793,14 @@ async function resolveFinal(url, redirects = 5) {
 
     if ([301, 302, 303, 307, 308].includes(r.status)) {
       const loc = r.headers.get("location");
-
-      if (!loc) {
-        throw new Error("Redirect without location");
-      }
-
+      if (!loc) throw new Error("Redirect without location");
       cur = new URL(loc, cur).href;
       continue;
     }
 
-    if (!r.ok && r.status !== 206) {
-      throw new Error(`Origin HTTP ${r.status}`);
-    }
-
+    if (!r.ok && r.status !== 206) throw new Error(`Origin HTTP ${r.status}`);
     return cur;
   }
-
   throw new Error("Too many redirects");
 }
 
@@ -888,12 +815,10 @@ function getFinalUrl(token, item) {
 
 function getToken(req, res) {
   const item = tokenStore.get(req.params.token);
-
   if (!item) {
     res.status(404).json({ error: "Stream expired" });
     return null;
   }
-
   return item;
 }
 
@@ -905,11 +830,7 @@ app.get("/api/stream-info/:token", async (req, res) => {
     const r = await upstream(item.url, "HEAD");
     await r.body?.cancel();
 
-    if (!r.ok) {
-      return res.status(502).json({
-        error: `Origin HTTP ${r.status}`
-      });
-    }
+    if (!r.ok) return res.status(502).json({ error: `Origin HTTP ${r.status}` });
 
     res.json({
       content_type: r.headers.get("content-type") || "application/octet-stream",
@@ -921,126 +842,32 @@ app.get("/api/stream-info/:token", async (req, res) => {
   }
 });
 
-
-// Download: proxy hi rahega (filename header ke liye)
-async function proxy(req, res, download = false, srcUrl = null) {
-  const item = getToken(req, res);
-  if (!item) return;
-
-  try {
-    const headers = {};
-
-    if (req.headers.range) {
-      headers.Range = req.headers.range;
-    }
-
-    if (req.headers["if-range"]) {
-      headers["If-Range"] = req.headers["if-range"];
-    }
-
-    const r = await upstream(
-      srcUrl || item.url,
-      req.method,
-      headers
-    );
-
-    res.status(r.status);
-
-    for (const k of [
-      "content-type",
-      "content-length",
-      "content-range",
-      "accept-ranges",
-      "etag",
-      "last-modified"
-    ]) {
-      const v = r.headers.get(k);
-      if (v) res.setHeader(k, v);
-    }
-
-    if (download) {
-      const type = r.headers.get("content-type") || "";
-
-      const ext =
-        /matroska|x-matroska/i.test(type) ||
-          /\.mkv(?:$|[?#])/i.test(item.url)
-          ? ".mkv"
-          : ".mp4";
-
-      const safe = String(item.title)
-        .replace(/[^\w.-]+/g, "_")
-        .slice(0, 100);
-
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename="${safe}_${item.metadata.quality}${ext}"`
-      );
-    }
-
-    if (req.method === "HEAD" || !r.body) {
-      await r.body?.cancel();
-      return res.end();
-    }
-
-    const body = Readable.fromWeb(r.body);
-
-    res.on("close", () => {
-      if (!res.writableEnded) body.destroy();
-    });
-
-    body.on("error", () => {
-      if (!res.headersSent) res.status(502);
-      res.end();
-    });
-
-    body.pipe(res);
-  } catch (e) {
-    if (!res.headersSent) {
-      res.status(502).json({ error: e.message });
-    } else {
-      res.end();
-    }
-  }
-}
-
-// Play: resolve addon redirects and send the browser directly to the final CDN URL.
-
+// ==========================================
+// PLAY / RESOLVE / DOWNLOAD (Zero Bandwidth Proxy)
+// ==========================================
 app.all("/api/play/:token", async (req, res) => {
-  if (!["GET", "HEAD"].includes(req.method)) {
-    return res.sendStatus(405);
-  }
-
+  if (!["GET", "HEAD"].includes(req.method)) return res.sendStatus(405);
   const item = getToken(req, res);
   if (!item) return;
 
   try {
     const url = await getFinalUrl(req.params.token, item);
-
-    // Direct CDN playback: browser fetches media from the add-on's final CDN.
-    // No proxy fallback: playback bytes must come directly from the CDN.
     res.setHeader("Cache-Control", "private, max-age=300");
     res.setHeader("Referrer-Policy", "no-referrer");
     return res.redirect(302, url);
   } catch (e) {
     console.warn("[play] direct CDN resolution failed:", e.message);
     finalCache.map.delete(req.params.token);
-    return res.status(502).json({
-      error: "Direct CDN playback unavailable. Server proxy fallback is disabled."
-    });
+    return res.status(502).json({ error: "Direct CDN playback unavailable. Server proxy fallback is disabled." });
   }
 });
 
-// ---------------------------------------------------------------------
-// Naya endpoint: final CDN URL ek baar do, bytes VPS se nahi guzrenge.
-// ---------------------------------------------------------------------
 app.get("/api/resolve/:token", async (req, res) => {
   const item = getToken(req, res);
   if (!item) return;
 
   try {
-    // ?fresh=1 -> cache hata kar naya URL nikaalo (expire hone par)
     if (req.query.fresh) finalCache.map.delete(req.params.token);
-
     const url = await getFinalUrl(req.params.token, item);
     res.setHeader("Cache-Control", "private, max-age=120");
     res.json({ url });
@@ -1051,123 +878,98 @@ app.get("/api/resolve/:token", async (req, res) => {
   }
 });
 
-// ---------------------------------------------------------------------
-// Download: proxy hata do (proxy se poori file VPS ke bandwidth se jaati hai).
-// CDN khud Content-Disposition: attachment bhejta hai, to filename aa jayega.
-// ---------------------------------------------------------------------
-app.all("/api/download/:token", async (req, res) => {
-  if (!["GET", "HEAD"].includes(req.method)) return res.sendStatus(405);
-
+// Note: Download proxy is kept for legacy UI, but ideally direct URL should be used.
+async function proxy(req, res, download = false, srcUrl = null) {
   const item = getToken(req, res);
   if (!item) return;
 
   try {
-    const url = await getFinalUrl(req.params.token, item);
-    res.setHeader("Referrer-Policy", "no-referrer");
-    return res.redirect(302, url);
+    const headers = {};
+    if (req.headers.range) headers.Range = req.headers.range;
+    if (req.headers["if-range"]) headers["If-Range"] = req.headers["if-range"];
+
+    const r = await upstream(srcUrl || item.url, req.method, headers);
+    res.status(r.status);
+
+    for (const k of ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"]) {
+      const v = r.headers.get(k);
+      if (v) res.setHeader(k, v);
+    }
+
+    if (download) {
+      const type = r.headers.get("content-type") || "";
+      const ext = /matroska|x-matroska/i.test(type) || /\.mkv(?:$|[?#])/i.test(item.url) ? ".mkv" : ".mp4";
+      const safe = String(item.title).replace(/[^\w.-]+/g, "_").slice(0, 100);
+      res.setHeader("Content-Disposition", `attachment; filename="${safe}_${item.metadata.quality}${ext}"`);
+    }
+
+    if (req.method === "HEAD" || !r.body) {
+      await r.body?.cancel();
+      return res.end();
+    }
+
+    const body = Readable.fromWeb(r.body);
+    res.on("close", () => { if (!res.writableEnded) body.destroy(); });
+    body.on("error", () => { if (!res.headersSent) res.status(502); res.end(); });
+    body.pipe(res);
   } catch (e) {
-    finalCache.map.delete(req.params.token);
-    return res.status(502).json({ error: "Download link resolve nahi hua" });
+    if (!res.headersSent) res.status(502).json({ error: e.message });
+    else res.end();
   }
-});
+}
+
+app.all("/api/download/:token", (req, res) =>
+  ["GET", "HEAD"].includes(req.method)
+    ? proxy(req, res, true)
+    : res.sendStatus(405)
+);
 
 // ==========================================
-// ffprobe + transcode (ffmpeg/ffprobe host par installed hone chahiye)
+// FFPROBE & TRANSCODE
 // ==========================================
-
 const LANG = {
-  hin: "Hindi",
-  hi: "Hindi",
-  eng: "English",
-  en: "English",
-  tam: "Tamil",
-  ta: "Tamil",
-  tel: "Telugu",
-  te: "Telugu",
-  mal: "Malayalam",
-  ml: "Malayalam",
-  kan: "Kannada",
-  kn: "Kannada",
-  ben: "Bengali",
-  bn: "Bengali",
-  mar: "Marathi",
-  mr: "Marathi",
-  pan: "Punjabi",
-  pa: "Punjabi",
-  jpn: "Japanese",
-  ja: "Japanese",
-  kor: "Korean",
-  ko: "Korean"
+  hin: "Hindi", hi: "Hindi", eng: "English", en: "English",
+  tam: "Tamil", ta: "Tamil", tel: "Telugu", te: "Telugu",
+  mal: "Malayalam", ml: "Malayalam", kan: "Kannada", kn: "Kannada",
+  ben: "Bengali", bn: "Bengali", mar: "Marathi", mr: "Marathi",
+  pan: "Punjabi", pa: "Punjabi", jpn: "Japanese", ja: "Japanese",
+  kor: "Korean", ko: "Korean"
 };
 
 function audioLanguage(tags = {}) {
   const code = (tags.language || "").toLowerCase();
-
   if (LANG[code]) return LANG[code];
-
   const title = (tags.title || "").toLowerCase();
-
   for (const name of Object.values(LANG)) {
     if (title.includes(name.toLowerCase())) return name;
   }
-
-  return code && code !== "und"
-    ? code.toUpperCase()
-    : "Unknown";
+  return code && code !== "und" ? code.toUpperCase() : "Unknown";
 }
 
 function runProbe(url) {
   return new Promise((resolve, reject) => {
     const p = spawn(FFPROBE, [
-      "-v", "error",
-      "-protocol_whitelist", "http,https,tcp,tls,crypto",
-      "-probesize", "5M",
-      "-analyzeduration", "5M",
-      "-print_format", "json",
-      "-show_streams",
-      "-show_format",
-      url
-    ], {
-      stdio: ["ignore", "pipe", "pipe"]
-    });
+      "-v", "error", "-protocol_whitelist", "http,https,tcp,tls,crypto",
+      "-probesize", "5M", "-analyzeduration", "5M",
+      "-print_format", "json", "-show_streams", "-show_format", url
+    ], { stdio: ["ignore", "pipe", "pipe"] });
 
     let out = "";
     let err = "";
-
-    const timer = setTimeout(() => {
-      p.kill("SIGKILL");
-      reject(new Error("ffprobe timeout"));
-    }, 30000);
+    const timer = setTimeout(() => { p.kill("SIGKILL"); reject(new Error("ffprobe timeout")); }, 30000);
 
     p.stdout.on("data", d => out += d);
     p.stderr.on("data", d => err += d);
-
-    p.on("error", e => {
-      clearTimeout(timer);
-      reject(e);
-    });
-
+    p.on("error", e => { clearTimeout(timer); reject(e); });
     p.on("close", code => {
       clearTimeout(timer);
-
-      if (code !== 0) {
-        return reject(
-          new Error(err.slice(-1000) || "ffprobe failed")
-        );
-      }
-
-      try {
-        resolve(JSON.parse(out || "{}"));
-      } catch (e) {
-        reject(e);
-      }
+      if (code !== 0) return reject(new Error(err.slice(-1000) || "ffprobe failed"));
+      try { resolve(JSON.parse(out || "{}")); } catch (e) { reject(e); }
     });
   });
 }
 
-const scrub = (m) =>
-  String(m).replace(/https?:\/\/[^\s"')]+/gi, "[url]");
-
+const scrub = (m) => String(m).replace(/https?:\/\/[^\s"')]+/gi, "[url]");
 const probeCache = new TTLCache(500);
 
 app.get("/api/probe/:token", async (req, res) => {
@@ -1175,15 +977,11 @@ app.get("/api/probe/:token", async (req, res) => {
   if (!item) return;
 
   const cachedProbe = probeCache.get(req.params.token);
-
-  if (cachedProbe) {
-    return res.json(cachedProbe);
-  }
+  if (cachedProbe) return res.json(cachedProbe);
 
   try {
     const srcUrl = await getFinalUrl(req.params.token, item);
     const d = await runProbe(srcUrl);
-
     const audio = [];
     let video_codec = null;
 
@@ -1197,32 +995,16 @@ app.get("/api/probe/:token", async (req, res) => {
           channels: s.channels
         });
       }
-
-      if (s.codec_type === "video" && !video_codec) {
-        video_codec = s.codec_name;
-      }
+      if (s.codec_type === "video" && !video_codec) video_codec = s.codec_name;
     }
 
-    const info = {
-      duration: Number(d.format?.duration || 0),
-      audio,
-      video_codec
-    };
-
+    const info = { duration: Number(d.format?.duration || 0), audio, video_codec };
     probeCache.set(req.params.token, info, 600000);
     res.json(info);
   } catch (e) {
-    res.status(503).json({
-      error: `Probe unavailable: ${scrub(e.message)}`
-    });
+    res.status(503).json({ error: `Probe unavailable: ${scrub(e.message)}` });
   }
 });
-
-app.all("/api/download/:token", (req, res) =>
-  ["GET", "HEAD"].includes(req.method)
-    ? proxy(req, res, true)     // true = download mode, Content-Disposition attach
-    : res.sendStatus(405)
-);
 
 app.get("/api/transcode/:token", (req, res) => {
   return res.status(410).json({
@@ -1230,12 +1012,13 @@ app.get("/api/transcode/:token", (req, res) => {
   });
 });
 
+// ==========================================
+// START SERVER
+// ==========================================
 setInterval(purgeTokens, 60000).unref();
 
 app.listen(5000, "0.0.0.0", () => {
   console.log(`vegafilms API listening on :${PORT}`);
-  console.log(
-    `Addons: ${ADDONS.map(a => a.name).join(", ") || "none configured"}`
-  );
+  console.log(`Addons: ${ADDONS.map(a => a.name).join(", ") || "none configured"}`);
   console.log(`TMDB: ${TMDB_KEY ? "configured" : "MISSING"}`);
 });

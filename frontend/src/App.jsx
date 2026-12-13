@@ -1,4 +1,3 @@
-
 import { useState, useEffect } from "react";
 
 import {
@@ -22,11 +21,7 @@ import SeriesDetails from "./pages/SeriesDetails";
 import WatchPage from "./pages/WatchPage";
 import MovieDetails from "./pages/MovieDetails";
 import Browse from "./pages/Browse";
-
-
-// ==================================
-// SEARCH SCROLL CSS
-// ==================================
+import LiveTV from "./pages/LiveTV"; // <--- Import kiya
 
 const SEARCH_SCROLL_CSS = `
 /* Main website scrollbar */
@@ -79,7 +74,6 @@ body::-webkit-scrollbar-thumb {
 }
 `;
 
-
 // ==================================
 // APP CONTENT
 // ==================================
@@ -91,7 +85,6 @@ function AppContent() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
-
 
   // ==================================
   // LOCK BACKGROUND SCROLL
@@ -114,7 +107,6 @@ function AppContent() {
       html.style.overflow = previousHtmlOverflow;
     };
   }, [showSearch]);
-
 
   // ==================================
   // SEARCH LOGIC
@@ -144,18 +136,12 @@ function AppContent() {
         });
 
         const results = (res.data.results || []).filter(
-          (item) =>
-            item.media_type === "movie" ||
-            item.media_type === "tv"
+          (item) => item.media_type === "movie" || item.media_type === "tv",
         );
 
         setSearchResults(results);
-
       } catch (err) {
-        if (
-          err.name !== "CanceledError" &&
-          err.code !== "ERR_CANCELED"
-        ) {
+        if (err.name !== "CanceledError" && err.code !== "ERR_CANCELED") {
           console.error("Search error:", err);
         }
       } finally {
@@ -169,9 +155,7 @@ function AppContent() {
       clearTimeout(timer);
       controller.abort();
     };
-
   }, [searchQuery]);
-
 
   // ==================================
   // CLEAR SEARCH
@@ -182,7 +166,6 @@ function AppContent() {
     setSearchResults([]);
     setShowSearch(false);
   };
-
 
   // ==================================
   // OPEN MOVIE / SERIES DETAILS
@@ -199,8 +182,7 @@ function AppContent() {
     }
 
     const isTV =
-      movie.media_type === "tv" ||
-      movie.first_air_date !== undefined;
+      movie.media_type === "tv" || movie.first_air_date !== undefined;
 
     if (isTV) {
       navigate(`/tv/${id}`);
@@ -211,22 +193,17 @@ function AppContent() {
     clearSearch();
   };
 
-
   // ==================================
   // MAIN UI
   // ==================================
 
   return (
     <div className="min-h-screen bg-[#09080d] text-white font-sans selection:bg-red-600 selection:text-white">
-
       <style>{SEARCH_SCROLL_CSS}</style>
 
       {/* HEADER */}
 
-      <Header
-        onSearchClick={() => setShowSearch(prev => !prev)}
-      />
-
+      <Header onSearchClick={() => setShowSearch((prev) => !prev)} />
 
       {/* ==================================
           SEARCH INPUT OVERLAY
@@ -234,13 +211,8 @@ function AppContent() {
 
       {showSearch && (
         <div className="fixed top-[75px] sm:top-[85px] left-1/2 -translate-x-1/2 w-full max-w-3xl z-[110] px-3 sm:px-4">
-
           <div className="flex items-center gap-3 px-4 sm:px-5 py-3 rounded-full border border-white/15 bg-[#111116]/95 backdrop-blur-2xl shadow-2xl">
-
-            <Search
-              size={20}
-              className="text-gray-400 shrink-0"
-            />
+            <Search size={20} className="text-gray-400 shrink-0" />
 
             <input
               autoFocus
@@ -265,11 +237,9 @@ function AppContent() {
             >
               <X size={19} />
             </button>
-
           </div>
         </div>
       )}
-
 
       {/* ==================================
           SEARCH RESULTS
@@ -277,28 +247,17 @@ function AppContent() {
 
       {showSearch && searchQuery.trim().length >= 2 && (
         <div className="fixed top-[140px] sm:top-[155px] left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-6xl z-[109]">
-
           <div className="max-h-[75vh] overflow-y-auto overscroll-contain touch-pan-y search-scroll rounded-2xl border border-white/10 bg-[#111116]/95 backdrop-blur-3xl shadow-2xl p-4 sm:p-6">
-
             {isSearching && searchResults.length === 0 ? (
-
               <div className="flex justify-center items-center py-12 text-red-500">
-                <Loader2
-                  size={32}
-                  className="animate-spin"
-                />
+                <Loader2 size={32} className="animate-spin" />
               </div>
-
             ) : searchResults.length === 0 ? (
-
               <p className="text-gray-400 text-center py-10 text-sm">
                 No results found.
               </p>
-
             ) : (
-
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
-
                 {searchResults.map((movie, index) => (
                   <MovieCard
                     key={`${movie.media_type}-${movie.tmdb_id || movie.id}-${index}`}
@@ -306,71 +265,40 @@ function AppContent() {
                     onClick={openDetails}
                   />
                 ))}
-
               </div>
-
             )}
-
           </div>
         </div>
       )}
-
 
       {/* ==================================
           MAIN ROUTES
       ================================== */}
 
       <main>
-
         <Routes>
-
           {/* HOME */}
 
-          <Route
-            path="/"
-            element={
-              <Home
-                onOpenDetails={openDetails}
-              />
-            }
-          />
-
+          <Route path="/" element={<Home onOpenDetails={openDetails} />} />
 
           {/* PLATFORMS */}
 
           <Route
             path="/platforms"
-            element={
-              <Platforms
-                onOpenDetails={openDetails}
-              />
-            }
+            element={<Platforms onOpenDetails={openDetails} />}
           />
-
 
           {/* CATEGORIES */}
 
-          <Route
-            path="/categories"
-            element={<Categories />}
-          />
-
+          <Route path="/categories" element={<Categories />} />
 
           {/* MOVIE DETAILS */}
 
-          <Route
-            path="/movie/:id"
-            element={<MovieDetails />}
-          />
-
+          <Route path="/movie/:id" element={<MovieDetails />} />
 
           {/* SERIES DETAILS */}
 
-          <Route
-            path="/tv/:id"
-            element={<SeriesDetails />}
-          />
-
+          <Route path="/tv/:id" element={<SeriesDetails />} />
 
           {/* WATCH PAGE */}
 
@@ -380,50 +308,28 @@ function AppContent() {
           />
           <Route path="/watch/:id" element={<WatchPage />} />
 
-
-          
-
           <Route
             path="/movies"
-            element={
-              <Browse
-                onOpenDetails={openDetails}
-              />
-            }
+            element={<Browse onOpenDetails={openDetails} />}
           />
-
 
           {/* BROWSE SERIES */}
 
           <Route
             path="/series"
-            element={
-              <Browse
-                onOpenDetails={openDetails}
-              />
-            }
+            element={<Browse onOpenDetails={openDetails} />}
           />
-
-
-          {/* GENERAL BROWSE */}
+          <Route path="/live-tv" element={<LiveTV />} />
 
           <Route
             path="/browse"
-            element={
-              <Browse
-                onOpenDetails={openDetails}
-              />
-            }
+            element={<Browse onOpenDetails={openDetails} />}
           />
-
         </Routes>
-
       </main>
-
     </div>
   );
 }
-
 
 // ==================================
 // APP ROOT
