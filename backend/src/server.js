@@ -28,6 +28,8 @@ const allowedOrigins = [
   'https://localhost:5173',
   'http://10.57.155.58:5173',
   'https://10.57.155.58:5173',
+  "https://www.vegafilms.in",
+  "https://vegafilms.in",
 
   // iOS (Capacitor)
   "capacitor://localhost",
