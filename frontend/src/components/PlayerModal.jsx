@@ -438,6 +438,35 @@ export default function PlayerModal({
     setIsFs(true);
   };
 
+  // Series only: update the renderer after Android changes orientation.
+  useEffect(() => {
+    if (episodeKey == null || !isFs) return;
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    let frame = 0;
+    let timer = 0;
+    const refresh = () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      frame = requestAnimationFrame(() => {
+        timer = window.setTimeout(() => {
+          window.dispatchEvent(new Event("resize"));
+        }, 120);
+      });
+    };
+    const observer = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(refresh) : null;
+    observer?.observe(wrap);
+    window.addEventListener("orientationchange", refresh);
+    refresh();
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("orientationchange", refresh);
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [isFs, episodeKey]);
+
   // Silent search states
   const [searchQueue, setSearchQueue] = useState([]);
   const [currentIdx, setCurrentIdx] = useState(0);
@@ -864,6 +893,7 @@ export default function PlayerModal({
 
         <div
           ref={wrapRef}
+          data-series-fullscreen={episodeKey != null && isFs ? "true" : undefined}
           onPointerMove={bumpUi}
           onPointerDown={bumpUi}
           onTouchStart={bumpUi}
@@ -875,8 +905,11 @@ export default function PlayerModal({
           style={
             isFs
               ? {
-                  width: "100%",
+                  width: episodeKey != null ? "100vw" : "100%",
                   height: "100dvh",
+                  minWidth: episodeKey != null ? "100vw" : undefined,
+                  minHeight: episodeKey != null ? "100dvh" : undefined,
+                  margin: episodeKey != null ? 0 : undefined,
                   maxWidth: "none",
                   maxHeight: "none",
                   background: "#000",
@@ -884,6 +917,31 @@ export default function PlayerModal({
               : undefined
           }
         >
+          {episodeKey != null && (
+            <style>{`
+              [data-series-fullscreen="true"] {
+                position: fixed !important;
+                inset: 0 !important;
+                width: 100vw !important;
+                height: 100dvh !important;
+                max-width: none !important;
+                max-height: none !important;
+                aspect-ratio: auto !important;
+                margin: 0 !important;
+              }
+              [data-series-fullscreen="true"] > video {
+                position: absolute;
+                inset: 0;
+                width: 100% !important;
+                height: 100% !important;
+                object-fit: contain;
+              }
+              div:has(> [data-series-fullscreen="true"]) {
+                backdrop-filter: none !important;
+                -webkit-backdrop-filter: none !important;
+              }
+            `}</style>
+          )}
           <button
             type="button"
             onClick={(e) => {
@@ -987,6 +1045,10 @@ export default function PlayerModal({
                   width: "100%",
                   height: "100%",
                   display: "block",
+                  ...(episodeKey != null && isFs ? {
+                    position: "absolute", inset: 0,
+                    maxWidth: "none", maxHeight: "none",
+                  } : {}),
                   background: "#000",
                 }}
                 onError={() => {

@@ -296,7 +296,7 @@ export default function SeriesPlayer({ tmdbId, seriesTitle, seasons, initialSeas
   );
 
   return (
-    <div className="fixed inset-0 z-[100] flex flex-col md:flex-row bg-[#0b0b0b] text-white overflow-hidden">
+    <div className={`fixed inset-0 z-[100] flex ${isDesktop ? "flex-row" : "flex-col"} bg-[#0b0b0b] text-white overflow-hidden`}>
       {bgAmbient && (
         <div className="absolute inset-0 z-0 pointer-events-none">
           <img key={bgAmbient} src={bgAmbient} alt="" className="w-full h-full object-cover scale-125 blur-[80px] saturate-150 opacity-70" />
@@ -318,7 +318,7 @@ export default function SeriesPlayer({ tmdbId, seriesTitle, seasons, initialSeas
 
       {/* MOBILE LAYOUT */}
       {!isDesktop && (
-        <div className="relative z-10 flex flex-col w-full h-full">
+        <div className="relative z-10 flex flex-col w-full h-full min-w-0 min-h-0">
           <div className="flex items-center justify-between p-3 border-b border-white/10 bg-black/40 backdrop-blur-xl">
             <h2 className="text-sm font-bold truncate pr-2">{seriesTitle}</h2>
             <button onClick={onClose} className="text-gray-300 hover:text-white bg-white/10 border border-white/10 hover:bg-red-600 hover:border-red-600 p-1.5 rounded-full transition shrink-0">
@@ -326,7 +326,7 @@ export default function SeriesPlayer({ tmdbId, seriesTitle, seasons, initialSeas
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto py-3">{PreviewBlock}</div>
+          <div className="flex-1 min-h-0 min-w-0 overflow-y-auto has-[[data-series-fullscreen=true]]:overflow-visible py-3">{PreviewBlock}</div>
 
           <div className="grid grid-cols-2 border-t border-white/10 bg-black/40 backdrop-blur-xl">
             <button onClick={() => setMobileTab("episodes")} className={`py-2.5 text-xs font-bold transition ${mobileTab === "episodes" ? "text-red-400 border-b-2 border-red-500" : "text-gray-400"}`}>
