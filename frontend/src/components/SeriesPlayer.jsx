@@ -23,16 +23,12 @@ const blurLayer = (px, from, to) => {
 
 // Sirf ek layout (mobile ya desktop) render karne ke liye
 function useIsDesktop() {
-  const query = "(min-width: 768px)";
-  const [isDesktop, setIsDesktop] = useState(
-    typeof window !== "undefined" ? window.matchMedia(query).matches : true
-  );
-  useEffect(() => {
-    const mq = window.matchMedia(query);
-    const handler = (e) => setIsDesktop(e.matches);
-    mq.addEventListener("change", handler);
-    return () => mq.removeEventListener("change", handler);
-  }, []);
+  const [isDesktop] = useState(() => {
+    if (typeof window === "undefined") return true;
+    const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    return !mobile && window.matchMedia("(min-width: 768px)").matches;
+  });
   return isDesktop;
 }
 

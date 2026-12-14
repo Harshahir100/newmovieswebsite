@@ -6,6 +6,8 @@ import {
   Loader2,
   ChevronDown,
   SkipForward,
+  Maximize,
+  Minimize,
 } from "lucide-react";
 
 const MoviPlayer = lazy(() =>
@@ -16,7 +18,7 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL;
 const PREFERRED_QUALITY = ["1080p", "720p", "2160p", "480p", "Unknown"];
 const UNSUPPORTED_AUDIO = ["DTS", "DTS-HD", "TrueHD"];
 const PLAY_TIMEOUT_MS = 8000; // Desktop par 8 second timeout
-const PLAY_TIMEOUT_MOBILE_MS = 15000; // Phone par network slow hota hai, isliye zyada
+const PLAY_TIMEOUT_MOBILE_MS = 30000;
 const ALLOW_HEVC_IF_SUPPORTED = true; // false karoge to HEVC pehle ki tarah block rahega
 
 const fallbackUrl = (s) => `${API_BASE}/api/play/${s.token}`;
@@ -124,13 +126,13 @@ function plan(s, sup) {
     (container === "mp4" || container === "webm") && vNative && aNative;
   const moviOk = Boolean(
     sup.wc &&
-      (av1
-        ? sup.wc.av1
-        : hevc
-          ? is4k
-            ? sup.wc.hevc4k
-            : sup.wc.hevc
-          : sup.wc.h264),
+    (av1
+      ? sup.wc.av1
+      : hevc
+        ? is4k
+          ? sup.wc.hevc4k
+          : sup.wc.hevc
+        : sup.wc.h264),
   );
 
   const engine = nativeOk ? "native" : moviOk ? "movi" : null;
@@ -181,13 +183,24 @@ function NativePlayer({
 
   // Timeout logic
   const failFn = useRef(onFail);
+  const timeoutRef = useRef(null);
+
   failFn.current = onFail;
+
   useEffect(() => {
-    const timer = setTimeout(() => {
+    clearTimeout(timeoutRef.current);
+
+    timeoutRef.current = setTimeout(() => {
       const v = playerRef.current;
-      if (v && v.readyState < 3) failFn.current();
+
+      if (v && v.readyState < 3) {
+        failFn.current();
+      }
     }, timeoutMs);
-    return () => clearTimeout(timer);
+
+    return () => {
+      clearTimeout(timeoutRef.current);
+    };
   }, [url, playerRef, timeoutMs]);
 
   const readTracks = (v) => {
@@ -217,6 +230,7 @@ function NativePlayer({
         ref={playerRef}
         src={url}
         controls
+        controlsList="nofullscreen"
         autoPlay
         playsInline
         webkit-playsinline="true"
@@ -230,8 +244,14 @@ function NativePlayer({
           readTracks(v);
           v.play?.()?.catch?.(() => {});
         }}
-        onPlaying={onSuccess}
-        onError={onFail}
+        onPlaying={() => {
+          clearTimeout(timeoutRef.current);
+          onSuccess?.();
+        }}
+        onError={(e) => {
+          clearTimeout(timeoutRef.current);
+          onFail?.(e);
+        }}
       />
       {tracks.length > 1 && (
         <select
@@ -316,6 +336,7 @@ export default function PlayerModal({
   // Player wrapper (fullscreen me bhi Next button dikhane ke liye)
   const wrapRef = useRef(null);
   const [isFs, setIsFs] = useState(false);
+  const cssFs = useRef(false);
   const [uiVisible, setUiVisible] = useState(true);
   const uiTimer = useRef(null);
 
@@ -373,64 +394,49 @@ export default function PlayerModal({
     return () => clearTimeout(uiTimer.current);
   }, []);
 
-  // Fullscreen ko video ki jagah wrapper par redirect karo, taaki Next button fullscreen me bhi dikhe
+  // Keep fullscreen scoped to this player; never patch browser prototypes.
   useEffect(() => {
-    const wrap = wrapRef.current;
-    if (!wrap) return;
-
-    const inside = (el) => {
-      let n = el;
-      while (n) {
-        if (n === wrap) return true;
-        n = n.parentNode || n.host;
-      }
-      return false;
-    };
-
-    const proto = Element.prototype;
-    const origStd = proto.requestFullscreen;
-    const origWk = proto.webkitRequestFullscreen;
-
-    const patch = (orig) =>
-      orig &&
-      function (...args) {
-        if (this !== wrap && inside(this)) {
-          const cur =
-            document.fullscreenElement || document.webkitFullscreenElement;
-          if (cur === wrap) {
-            // Dobara request = toggle (exit)
-            return (
-              document.exitFullscreen || document.webkitExitFullscreen
-            ).call(document);
-          }
-          return orig.apply(wrap, args);
-        }
-        return orig.apply(this, args);
-      };
-
-    const pStd = patch(origStd);
-    const pWk = patch(origWk);
-    if (pStd) proto.requestFullscreen = pStd;
-    if (pWk) proto.webkitRequestFullscreen = pWk;
-
     const onFs = () => {
-      const cur =
-        document.fullscreenElement || document.webkitFullscreenElement;
-      setIsFs(cur === wrap);
+      const current = document.fullscreenElement || document.webkitFullscreenElement;
+      const wrap = wrapRef.current;
+      setIsFs(cssFs.current || Boolean(wrap && current === wrap));
       bumpUi();
     };
     document.addEventListener("fullscreenchange", onFs);
     document.addEventListener("webkitfullscreenchange", onFs);
-
     return () => {
-      if (pStd && proto.requestFullscreen === pStd)
-        proto.requestFullscreen = origStd;
-      if (pWk && proto.webkitRequestFullscreen === pWk)
-        proto.webkitRequestFullscreen = origWk;
       document.removeEventListener("fullscreenchange", onFs);
       document.removeEventListener("webkitfullscreenchange", onFs);
     };
   }, []);
+
+  const toggleFullscreen = async () => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    bumpUi();
+    if (cssFs.current) {
+      cssFs.current = false;
+      setIsFs(false);
+      return;
+    }
+    const current = document.fullscreenElement || document.webkitFullscreenElement;
+    try {
+      if (current) {
+        const exit = document.exitFullscreen || document.webkitExitFullscreen;
+        if (exit) await exit.call(document);
+        return;
+      }
+      const request = wrap.requestFullscreen || wrap.webkitRequestFullscreen;
+      if (request) {
+        await request.call(wrap);
+        return;
+      }
+    } catch (err) {
+      console.warn("Fullscreen fallback:", err);
+    }
+    cssFs.current = true;
+    setIsFs(true);
+  };
 
   // Silent search states
   const [searchQueue, setSearchQueue] = useState([]);
@@ -448,9 +454,10 @@ export default function PlayerModal({
 
   // Inline mode me ESC se close nahi hona chahiye
   useEffect(() => {
-    if (inline) return;
     const onKey = (e) => {
-      if (e.key === "Escape" && !document.fullscreenElement) onClose();
+      if (e.key !== "Escape") return;
+      if (cssFs.current) { cssFs.current = false; setIsFs(false); return; }
+      if (!document.fullscreenElement && !document.webkitFullscreenElement && !inline) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -497,8 +504,6 @@ export default function PlayerModal({
     setHintDismissed(false);
     setMenuOpen(false);
     setResolved(null);
-    setSearchQueue([]);
-    setCurrentIdx(0);
     setAttempt((a) => a + 1);
   }, [episodeKey]);
 
@@ -649,15 +654,6 @@ export default function PlayerModal({
     let timer = null;
     let target = null;
 
-    const onErr = () => {
-      if (moviTried.current[current.token]) return;
-      moviTried.current[current.token] = true;
-      setMoviDirect((m) => ({ ...m, [current.token]: true }));
-      setNotice(
-        "Movi redirect URL par fail hua, direct CDN URL se try ho raha hai.",
-      );
-    };
-
     const attach = (n = 0) => {
       if (cancelled) return;
       const r = playerRef.current;
@@ -669,7 +665,7 @@ export default function PlayerModal({
         return;
       }
       target = el;
-      target.addEventListener("error", onErr);
+
     };
     attach();
 
@@ -707,7 +703,7 @@ export default function PlayerModal({
       cancelled = true;
       clearTimeout(timer);
       clearTimeout(playTimer);
-      target?.removeEventListener("error", onErr);
+
       if (target)
         evs.forEach((e) => target.removeEventListener(e, markStarted));
     };
@@ -813,7 +809,7 @@ export default function PlayerModal({
       <div
         className={
           inline
-            ? "w-full bg-black/40 backdrop-blur-2xl rounded-xl sm:rounded-2xl flex flex-col border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.5)]"
+            ? "w-full bg-black/40 rounded-xl sm:rounded-2xl flex flex-col border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.5)]"
             : "w-full md:max-w-5xl lg:max-w-6xl bg-black sm:rounded-xl flex flex-col max-h-full"
         }
       >
@@ -873,10 +869,35 @@ export default function PlayerModal({
           onTouchStart={bumpUi}
           className={
             isFs
-              ? "relative w-full h-full bg-black"
+              ? "fixed inset-0 z-[99999] w-full h-[100dvh] bg-black overflow-hidden"
               : "relative w-full aspect-video max-h-[75vh] bg-black overflow-hidden rounded-b-xl sm:rounded-b-2xl"
           }
+          style={
+            isFs
+              ? {
+                  width: "100%",
+                  height: "100dvh",
+                  maxWidth: "none",
+                  maxHeight: "none",
+                  background: "#000",
+                }
+              : undefined
+          }
         >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleFullscreen();
+            }}
+            aria-label={isFs ? "Exit fullscreen" : "Fullscreen"}
+            className={`absolute right-3 top-16 z-[100]
+    bg-black/70 text-white p-2.5 rounded-lg
+    border border-white/20 transition-opacity
+    ${uiVisible ? "opacity-100" : "opacity-0 pointer-events-none"}`}
+          >
+            {isFs ? <Minimize size={20} /> : <Maximize size={20} />}
+          </button>
           {isFs && (
             <div
               className={`absolute top-0 inset-x-0 z-30 flex items-center gap-3 px-4 py-3 bg-gradient-to-b from-black/80 to-transparent transition-opacity duration-300 ${
@@ -968,7 +989,15 @@ export default function PlayerModal({
                   display: "block",
                   background: "#000",
                 }}
-                onError={findNextStream} // Movi error par directly next stream par jao
+                onError={() => {
+                  if (!moviTried.current[current.token]) {
+                    moviTried.current[current.token] = true;
+                    setMoviDirect((m) => ({ ...m, [current.token]: true }));
+                    setNotice("Trying direct CDN URL.");
+                  } else {
+                    findNextStream();
+                  }
+                }}
               />
             </Suspense>
           )}

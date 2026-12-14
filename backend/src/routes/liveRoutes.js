@@ -1,134 +1,444 @@
+
 import express from "express";
-import { Readable } from "stream";
-import { fetchAndMergeChannels, getCategoriesWithCounts } from "../services/iptvService.js";
+
+import {
+  fetchAndMergeChannels,
+  getCategoriesWithCounts,
+} from "../services/iptvService.js";
 
 const router = express.Router();
 
-// Production mein yahan apne IPTV hosts ki list daalo, warna ye open proxy ban jayega.
-// Khali array = sab hosts allowed (sirf development ke liye).
-const ALLOWED_HOSTS = []; // e.g. ["149.100.11.252", "170.83.49.66"]
+// ==========================
+// CACHE CONFIGURATION
+// ==========================
+
+const CACHE_TTL = 5 * 60 * 1000;
+
+let cachedChannels = null;
+let cachedAt = 0;
+let pendingRequest = null;
+
+const getChannels = async () => {
+  const now = Date.now();
+
+  if (
+    cachedChannels &&
+    now - cachedAt < CACHE_TTL
+  ) {
+    return cachedChannels;
+  }
+
+  if (pendingRequest) {
+    return pendingRequest;
+  }
+
+  pendingRequest = (async () => {
+    try {
+      const channels = await fetchAndMergeChannels();
+
+      if (!Array.isArray(channels)) {
+        throw new Error("Invalid channel data");
+      }
+
+      cachedChannels = channels;
+      cachedAt = Date.now();
+
+      return cachedChannels;
+    } catch (error) {
+      if (cachedChannels) {
+        return cachedChannels;
+      }
+
+      throw error;
+    } finally {
+      pendingRequest = null;
+    }
+  })();
+
+  return pendingRequest;
+};
+
+// ==========================
+// METADATA CACHE HEADERS
+// ==========================
+
+const setCacheHeaders = (res) => {
+  res.set(
+    "Cache-Control",
+    "private, max-age=60"
+  );
+};
+
+const normalize = (value) =>
+  String(value || "").trim().toLowerCase();
+
+// ==========================
+// CLEAN STREAM URLS
+// ==========================
+
+const getDirectUrls = (channel) => {
+  const values = Array.isArray(channel.urls)
+    ? channel.urls
+    : [channel.url];
+
+  return [...new Set(
+    values
+      .map((item) =>
+        typeof item === "string" ? item : item?.url
+      )
+      .filter((url) => {
+        if (typeof url !== "string") return false;
+
+        try {
+          const parsed = new URL(url);
+
+          if (
+            !["http:", "https:"].includes(
+              parsed.protocol
+            )
+          ) {
+            return false;
+          }
+
+          // Prevent old backend proxy URLs.
+          if (
+            parsed.pathname.includes("/api/live/proxy")
+          ) {
+            return false;
+          }
+
+          return true;
+        } catch {
+          return false;
+        }
+      })
+  )].sort((a, b) => {
+    return Number(b.startsWith("https:")) -
+      Number(a.startsWith("https:"));
+  });
+};
+
+// ==========================
+// CHANNEL RESPONSE FORMAT
+// ==========================
+
+const formatChannel = (channel) => ({
+  id: channel.id,
+  name: channel.name,
+  logo: channel.logo || "",
+  category: channel.category || "Undefined",
+  country: channel.country || "",
+  language: channel.language || "",
+  urls: getDirectUrls(channel),
+});
+
+// ==========================
+// GET CATEGORIES
+// ==========================
 
 router.get("/categories", async (req, res) => {
-  try { res.json(await getCategoriesWithCounts()); } catch (e) { res.status(500).json({ error: "Failed" }); }
+  try {
+    const categories =
+      await getCategoriesWithCounts();
+
+    setCacheHeaders(res);
+
+    return res.json(categories);
+  } catch (error) {
+    console.error(
+      "Categories error:",
+      error.message
+    );
+
+    return res.status(500).json({
+      error: "Failed to load categories",
+    });
+  }
 });
+
+// ==========================
+// GET CHANNELS
+// ==========================
 
 router.get("/channels", async (req, res) => {
   try {
-    let channels = await fetchAndMergeChannels();
-    const { category, country, language, search, page = 1, limit = 50 } = req.query;
+    let channels = await getChannels();
 
-    if (category && !["All Channels", "Favorites", "Recently Watched"].includes(category)) {
-      if (category === "Indian TV") channels = channels.filter(c => c.country === "IN");
-      else if (category === "International") channels = channels.filter(c => c.country !== "IN");
-      else channels = channels.filter(c => c.category.toLowerCase() === category.toLowerCase());
+    const {
+      category,
+      country,
+      language,
+      search,
+    } = req.query;
+
+    const page = Math.max(
+      1,
+      parseInt(req.query.page, 10) || 1
+    );
+
+    const limit = Math.min(
+      100,
+      Math.max(
+        1,
+        parseInt(req.query.limit, 10) || 50
+      )
+    );
+
+    // CATEGORY FILTER
+
+    if (
+      category &&
+      ![
+        "All Channels",
+        "Favorites",
+        "Recently Watched",
+      ].includes(category)
+    ) {
+      if (category === "Indian TV") {
+        channels = channels.filter(
+          (channel) =>
+            normalize(channel.country) === "in"
+        );
+      } else if (category === "International") {
+        channels = channels.filter(
+          (channel) =>
+            channel.country &&
+            normalize(channel.country) !== "in"
+        );
+      } else {
+        channels = channels.filter(
+          (channel) =>
+            normalize(channel.category) ===
+            normalize(category)
+        );
+      }
     }
 
-    if (country && country !== "All") channels = channels.filter(c => c.country === country.toUpperCase());
-    if (language && language !== "All") channels = channels.filter(c => c.language === language.toLowerCase());
+    // COUNTRY FILTER
+
+    if (country && normalize(country) !== "all") {
+      channels = channels.filter(
+        (channel) =>
+          normalize(channel.country) ===
+          normalize(country)
+      );
+    }
+
+    // LANGUAGE FILTER
+
+    if (language && normalize(language) !== "all") {
+      channels = channels.filter(
+        (channel) =>
+          normalize(channel.language) ===
+          normalize(language)
+      );
+    }
+
+    // SEARCH FILTER
+
     if (search) {
-      const q = search.toLowerCase();
-      channels = channels.filter(c => c.name.toLowerCase().includes(q));
+      const query = normalize(search);
+
+      channels = channels.filter(
+        (channel) =>
+          normalize(channel.name).includes(query)
+      );
     }
+
+    // PAGINATION
 
     const total = channels.length;
-    const startIndex = (Number(page) - 1) * Number(limit);
-    res.json({ total, page: Number(page), totalPages: Math.ceil(total / limit), channels: channels.slice(startIndex, startIndex + Number(limit)) });
-  } catch (e) { res.status(500).json({ error: "Failed" }); }
+    const startIndex = (page - 1) * limit;
+
+    const result = channels
+      .slice(startIndex, startIndex + limit)
+      .map(formatChannel);
+
+    setCacheHeaders(res);
+
+    return res.json({
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+      channels: result,
+    });
+  } catch (error) {
+    console.error(
+      "Channels error:",
+      error.message
+    );
+
+    return res.status(500).json({
+      error: "Failed to load channels",
+    });
+  }
 });
+
+// ==========================
+// GET SINGLE CHANNEL
+// ==========================
+
+router.get("/channel/:id", async (req, res) => {
+  try {
+    const channels = await getChannels();
+
+    const channel = channels.find(
+      (item) =>
+        String(item.id) === String(req.params.id)
+    );
+
+    if (!channel) {
+      return res.status(404).json({
+        error: "Channel not found",
+      });
+    }
+
+    setCacheHeaders(res);
+
+    return res.json(formatChannel(channel));
+  } catch (error) {
+    return res.status(500).json({
+      error: "Failed to load channel",
+    });
+  }
+});
+
+// ==========================
+// GET COUNTRIES
+// ==========================
 
 router.get("/countries", async (req, res) => {
   try {
-    const channels = await fetchAndMergeChannels();
-    res.json([...new Set(channels.map(c => c.country))].filter(Boolean).sort());
-  } catch (e) { res.status(500).json({ error: "Failed" }); }
+    const channels = await getChannels();
+
+    const countries = [
+      ...new Set(
+        channels
+          .map((channel) => channel.country)
+          .filter(Boolean)
+      ),
+    ].sort();
+
+    setCacheHeaders(res);
+
+    return res.json(countries);
+  } catch (error) {
+    return res.status(500).json({
+      error: "Failed to load countries",
+    });
+  }
 });
+
+// ==========================
+// GET LANGUAGES
+// ==========================
 
 router.get("/languages", async (req, res) => {
   try {
-    const channels = await fetchAndMergeChannels();
-    res.json([...new Set(channels.map(c => c.language))].filter(Boolean).sort());
-  } catch (e) { res.status(500).json({ error: "Failed" }); }
+    const channels = await getChannels();
+
+    const languages = [
+      ...new Set(
+        channels
+          .map((channel) => channel.language)
+          .filter(Boolean)
+      ),
+    ].sort();
+
+    setCacheHeaders(res);
+
+    return res.json(languages);
+  } catch (error) {
+    return res.status(500).json({
+      error: "Failed to load languages",
+    });
+  }
 });
 
-// ===================== STREAM PROXY (CORS + mixed content fix) =====================
-// Use: GET /api/live/proxy?url=<encoded stream url>
-router.get("/proxy", async (req, res) => {
-  const target = req.query.url;
+// ==========================
+// GET STATISTICS
+// ==========================
 
-  if (!target || !/^https?:\/\//i.test(target)) {
-    return res.status(400).send("Invalid url");
-  }
-
-  let targetUrl;
+router.get("/stats", async (req, res) => {
   try {
-    targetUrl = new URL(target);
-  } catch {
-    return res.status(400).send("Invalid url");
-  }
+    const channels = await getChannels();
 
-  if (ALLOWED_HOSTS.length && !ALLOWED_HOSTS.includes(targetUrl.hostname)) {
-    return res.status(403).send("Host not allowed");
-  }
+    let totalStreams = 0;
+    let httpsStreams = 0;
+    let httpStreams = 0;
 
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
-  res.on("close", () => ctrl.abort());
+    const categoryCounts = {};
 
-  try {
-    const headers = { "User-Agent": "Mozilla/5.0" };
-    if (req.headers.range) headers.Range = req.headers.range;
+    for (const channel of channels) {
+      const urls = getDirectUrls(channel);
 
-    const r = await fetch(target, { signal: ctrl.signal, redirect: "follow", headers });
-    clearTimeout(timer);
+      totalStreams += urls.length;
 
-    if (!r.ok && r.status !== 206) return res.status(r.status).end();
+      for (const url of urls) {
+        if (url.startsWith("https:")) {
+          httpsStreams++;
+        } else {
+          httpStreams++;
+        }
+      }
 
-    res.set("Access-Control-Allow-Origin", "*");
+      const category =
+        channel.category || "Undefined";
 
-    const ct = r.headers.get("content-type") || "";
-    const isM3u8 =
-      targetUrl.pathname.includes(".m3u8") ||
-      ct.includes("mpegurl") ||
-      ct.includes("m3u8");
-
-    if (isM3u8) {
-      // req.baseUrl = "/api/live" (jahan ye router mount hai)
-      const origin = `${req.protocol}://${req.get("host")}`;
-      const wrap = (u, base) =>
-        `${origin}${req.baseUrl}/proxy?url=${encodeURIComponent(new URL(u, base).href)}`;
-
-      const text = await r.text();
-      const out = text
-        .split("\n")
-        .map((line) => {
-          const l = line.trim();
-          if (!l) return line;
-          if (l.startsWith("#")) {
-            // #EXT-X-KEY, #EXT-X-MAP jaise tags ke andar URI="..." ko bhi wrap karo
-            return line.replace(/URI="([^"]+)"/g, (m, u) => `URI="${wrap(u, r.url)}"`);
-          }
-          return wrap(l, r.url);
-        })
-        .join("\n");
-
-      res.set("Content-Type", "application/vnd.apple.mpegurl");
-      res.set("Cache-Control", "no-cache");
-      return res.send(out);
+      categoryCounts[category] =
+        (categoryCounts[category] || 0) + 1;
     }
 
-    // .ts segments / mp4 / baaki sab seedha stream karo
-    res.status(r.status);
-    res.set("Content-Type", ct || "application/octet-stream");
-    const len = r.headers.get("content-length");
-    if (len) res.set("Content-Length", len);
-    const range = r.headers.get("content-range");
-    if (range) res.set("Content-Range", range);
+    setCacheHeaders(res);
 
-    Readable.fromWeb(r.body).pipe(res);
-  } catch (e) {
-    clearTimeout(timer);
-    if (!res.headersSent) res.status(502).send("Proxy error");
+    return res.json({
+      totalChannels: channels.length,
+      totalStreams,
+      httpsStreams,
+      httpStreams,
+      categories: categoryCounts,
+      playbackMode: "direct",
+      videoProxyEnabled: false,
+      cachedAt: new Date(cachedAt).toISOString(),
+    });
+  } catch (error) {
+    return res.status(500).json({
+      error: "Failed to load statistics",
+    });
   }
+});
+
+// ==========================
+// EPG PLACEHOLDER
+// ==========================
+
+router.get("/epg/:id", (req, res) => {
+  return res.json({
+    channelId: req.params.id,
+    available: false,
+    now: null,
+    next: null,
+    message: "Program information unavailable",
+  });
+});
+
+// ==========================
+// VIDEO PROXY DISABLED
+// ==========================
+
+// No video fetching.
+// No manifest rewriting.
+// No TS segment transfer.
+// No FFmpeg.
+// No server-side video streaming.
+
+router.get("/proxy", (req, res) => {
+  return res.status(410).json({
+    error: "Video proxy disabled",
+    message:
+      "Use direct IPTV stream URLs for playback.",
+  });
 });
 
 export default router;
