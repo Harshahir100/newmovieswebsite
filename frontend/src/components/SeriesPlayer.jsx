@@ -69,12 +69,14 @@ export default function SeriesPlayer({ tmdbId, seriesTitle, seasons, initialSeas
 
   useEffect(() => {
     if (!activeEpisode) return;
+    const controller = new AbortController();
     const fetchStreams = async () => {
       try {
         setLoadingStreams(true);
         setStreams([]);
         setActiveStream(null);
-        const res = await api.get(`/tv/${tmdbId}/streams?season=${selectedSeason}&episode=${activeEpisode.number}`);
+        const res = await api.get(`/tv/${tmdbId}/streams?season=${selectedSeason}&episode=${activeEpisode.number}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
         const fetchedStreams = res.data.streams || [];
         setStreams(fetchedStreams);
         if (fetchedStreams.length > 0) {
@@ -87,13 +89,14 @@ export default function SeriesPlayer({ tmdbId, seriesTitle, seasons, initialSeas
         }
         autoPlayRef.current = false;
       } catch (err) {
-        console.error("Failed to load streams", err);
+        if (!controller.signal.aborted) console.error("Failed to load streams", err);
       } finally {
-        setLoadingStreams(false);
+        if (!controller.signal.aborted) setLoadingStreams(false);
       }
     };
     fetchStreams();
-  }, [tmdbId, selectedSeason, activeEpisode]);
+    return () => controller.abort();
+  }, [tmdbId, selectedSeason, activeEpisode?.number]);
 
   const handlePlay = (stream) => {
     setStreamToPlay(stream);

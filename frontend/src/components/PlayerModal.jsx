@@ -17,8 +17,8 @@ const MoviPlayer = lazy(() =>
 const API_BASE = import.meta.env.VITE_API_BASE_URL;
 const PREFERRED_QUALITY = ["1080p", "720p", "2160p", "480p", "Unknown"];
 const UNSUPPORTED_AUDIO = ["DTS", "DTS-HD", "TrueHD"];
-const PLAY_TIMEOUT_MS = 8000; // Desktop par 8 second timeout
-const PLAY_TIMEOUT_MOBILE_MS = 30000;
+const PLAY_TIMEOUT_MS = 10000;
+const PLAY_TIMEOUT_MOBILE_MS = 10000;
 const ALLOW_HEVC_IF_SUPPORTED = true; // false karoge to HEVC pehle ki tarah block rahega
 
 const fallbackUrl = (s) => `${API_BASE}/api/play/${s.token}`;
@@ -321,6 +321,8 @@ export default function PlayerModal({
   const failRef = useRef({});
   const autoPicked = useRef(false);
   const moviTried = useRef({});
+  const tried = useRef(new Set());
+  const failedAttempt = useRef(null);
 
   const [support, setSupport] = useState(undefined);
   const [resolved, setResolved] = useState(null);
@@ -501,7 +503,11 @@ export default function PlayerModal({
 
     const cached = streams.filter(isCached);
     const others = streams.filter((s) => !isCached(s));
-    const queue = [...cached, ...others];
+    const rank = (a, b) => Number(isH264(b)) - Number(isH264(a));
+    const queue = [...cached.sort(rank), ...others.sort(rank)];
+    tried.current.clear();
+    failRef.current = {};
+    autoPicked.current = false;
 
     setSearchQueue(queue);
 
@@ -510,7 +516,7 @@ export default function PlayerModal({
   }, [streams, initialStream]);
 
   // Naya episode load ho raha ho to current null (player mounted rehta hai, fullscreen nahi tootta)
-  const current = loading ? null : searchQueue[currentIdx] || initialStream;
+  const current = loading ? null : searchQueue[currentIdx] || null;
 
   // Stream badle ya retry ho to loading poster dobara dikhao
   // (NOTE: ye `current` ke BAAD hona zaroori hai)
@@ -524,6 +530,7 @@ export default function PlayerModal({
     if (prevEpKey.current === episodeKey) return; // sirf asli episode change par reset
     prevEpKey.current = episodeKey;
     failRef.current = {};
+    tried.current.clear();
     moviTried.current = {};
     autoPicked.current = false;
     setOverride({});
@@ -567,8 +574,9 @@ export default function PlayerModal({
   // Silent next finder
   const findNextStream = () => {
     // Agla aisa stream dhundo jo is device par chal sakta ho (engine null wale skip)
+    if (current) tried.current.add(current.token);
     const nextIdx = searchQueue.findIndex(
-      (s, i) => i > currentIdx && plans.get(s.token)?.engine,
+      (s) => !tried.current.has(s.token) && plans.get(s.token)?.engine,
     );
     if (nextIdx < 0) {
       setError("Ye video is device par kisi bhi stream se nahi chal pa raha.");
@@ -597,6 +605,8 @@ export default function PlayerModal({
     // User ne manually select kiya, toh queue update karo
     const newIdx = searchQueue.findIndex((s) => s.token === next.token);
     if (newIdx >= 0) setCurrentIdx(newIdx);
+    delete failRef.current[next.token];
+    tried.current.delete(next.token);
 
     setError(null);
     setHintDismissed(false);
@@ -611,50 +621,33 @@ export default function PlayerModal({
       return;
     autoPicked.current = true;
 
-    // Agar current stream H.264 hai aur chal raha hai, kuch na karo
-    if (isH264(current) && currentPlan?.ok) return;
-
-    // Nahi toh best H.264 dhundo
-    const ranked = searchQueue
-      .map((s) => {
-        const p = plans.get(s.token);
-        if (!p?.ok || !isH264(s)) return null;
-        let score = 0;
-        if (isCached(s)) score += 10;
-        const q = PREFERRED_QUALITY.indexOf(s.quality);
-        score -= q === -1 ? 99 : q;
-        return { s, score };
-      })
-      .filter(Boolean)
-      .sort((a, b) => b.score - a.score);
-
-    const best = ranked[0]?.s;
+    const best = searchQueue.find(s => plans.get(s.token)?.engine);
     if (best && best.token !== current?.token) {
-      const idx = searchQueue.findIndex((s) => s.token === best.token);
-      if (idx >= 0) setCurrentIdx(idx);
+      setCurrentIdx(searchQueue.findIndex(s => s.token === best.token));
     }
-  }, [support, currentPlan, searchQueue, plans, current]);
+  }, [support, currentPlan, searchQueue, plans, current, loading]);
 
   useEffect(() => {
-    if (!current) return;
+    if (!current || !support || !autoPicked.current || !currentPlan?.engine || error) return;
+    const best = searchQueue.find(s => plans.get(s.token)?.engine);
+    if (attempt === 0 && best && best.token !== current.token) return;
     const ctrl = new AbortController();
+    let alive = true;
     setResolved(null);
     const fresh = failRef.current[current.token]?.fresh ? "?fresh=1" : "";
-
-    fetch(`${API_BASE}/api/resolve/${current.token}${fresh}`, {
-      signal: ctrl.signal,
-    })
-      .then((r) =>
-        r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)),
-      )
-      .then((d) => setResolved({ token: current.token, url: d.url }))
-      .catch((err) => {
-        if (err.name === "AbortError") return;
-        setResolved({ token: current.token, url: fallbackUrl(current) });
+    fetch(`${API_BASE}/api/resolve/${current.token}${fresh}`, { signal: ctrl.signal, cache: "no-store" })
+      .then(async r => {
+        if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
+        return r.json();
+      })
+      .then(d => { if (alive && d.url) setResolved({ token: current.token, url: d.url }); })
+      .catch(err => {
+        if (!alive || err.name === "AbortError") return;
+        if ([401,403,429].includes(err.status)) setError("Provider denied access or rate limit reached. Please try later.");
+        else onNativeFail();
       });
-
-    return () => ctrl.abort();
-  }, [current, attempt]);
+    return () => { alive = false; ctrl.abort(); };
+  }, [current?.token, attempt, support, currentPlan?.engine, error]);
 
   const engine =
     override[current?.token] || (currentPlan ? currentPlan.engine : "native");
@@ -722,7 +715,7 @@ export default function PlayerModal({
         const playing =
           didStart ||
           (t && (t.paused === false || t.currentTime > 0 || t.readyState >= 3));
-        if (!playing) findNextRef.current();
+        if (!playing) onNativeFail();
         else setStarted(true);
       },
       support?.isMobile ? PLAY_TIMEOUT_MOBILE_MS : PLAY_TIMEOUT_MS,
@@ -1035,7 +1028,7 @@ export default function PlayerModal({
               <MoviPlayer
                 key={`${current.token}:m:${attempt}:${moviDirect[current.token] ? "d" : "r"}`}
                 ref={playerRef}
-                src={moviDirect[current.token] ? url : fallbackUrl(current)}
+                src={url}
                 autoplay
                 playsinline
                 controls
@@ -1051,15 +1044,7 @@ export default function PlayerModal({
                   } : {}),
                   background: "#000",
                 }}
-                onError={() => {
-                  if (!moviTried.current[current.token]) {
-                    moviTried.current[current.token] = true;
-                    setMoviDirect((m) => ({ ...m, [current.token]: true }));
-                    setNotice("Trying direct CDN URL.");
-                  } else {
-                    findNextStream();
-                  }
-                }}
+                onError={onNativeFail}
               />
             </Suspense>
           )}

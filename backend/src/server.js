@@ -132,6 +132,8 @@ class TTLCache {
 }
 
 const tmdbCache = new TTLCache();
+const streamCache = new TTLCache();
+const STREAM_CACHE_TTL = 300000;
 const dnsCache = new TTLCache();
 const finalCache = new TTLCache();
 const tokenStore = new Map();
@@ -214,6 +216,14 @@ function formatMedia(m, type) {
 // ==========================================
 async function fetchAddon(addon, kind, id) {
   const url = `${addon.base}/stream/${kind}/${encodeURIComponent(id).replace(/%3A/gi, ":")}.json`;
+  console.count(`[ADDON REQUEST] ${addon.name}`);
+
+  console.log({
+    addon: addon.name,
+    type: kind,
+    movieId: id,
+    time: new Date().toISOString()
+  });
 
   try {
     const data = await fetchJSON(url, ADDON_TIMEOUT);
@@ -233,17 +243,19 @@ const withDeadline = (p, ms) =>
   ]);
 
 async function fetchAllStreams(kind, id) {
-  console.log(`🔄 [ADDON] Fetching fresh streams for: ${kind}:${id}`);
-
-  const batches = await Promise.all(
-    ADDONS.map(a =>
-      withDeadline(fetchAddon(a, kind, id), ADDON_DEADLINE)
-    )
-  );
-
-  const flat = batches.flat();
-  console.log(`✅ [ADDON] Received ${flat.length} streams`);
-  return flat;
+  const key = `streams:${kind}:${id}`;
+  const hit = streamCache.get(key);
+  if (hit !== undefined) return hit;
+  if (inflight.has(key)) return inflight.get(key);
+  const task = (async () => {
+    const batches = await Promise.all(ADDONS.map(a =>
+      withDeadline(fetchAddon(a, kind, id), ADDON_DEADLINE)));
+    const flat = batches.flat();
+    streamCache.set(key, flat, flat.length ? STREAM_CACHE_TTL : 15000);
+    return flat;
+  })().finally(() => inflight.delete(key));
+  inflight.set(key, task);
+  return task;
 }
 
 // ==========================================
@@ -524,15 +536,7 @@ async function buildResults(raw, title) {
     });
   }
 
-  const rank = (s) => {
-    const h264 = s.codec?.includes("H.264");
-    const hevc = s.codec?.includes("HEVC");
-    if (h264 && s.cached) return 0;
-    if (h264) return 1;
-    if (hevc && s.cached) return 2;
-    if (hevc) return 3;
-    return 4;
-  };
+  const rank = (s) => (s.cached ? 0 : 2) + (s.codec?.includes("H.264") ? 0 : 1);
   const hindiRank = (s) => (s.is_hindi ? 0 : 1);
   const size = (s) =>
     s.size_bytes > 0 ? s.size_bytes : Number.MAX_SAFE_INTEGER;
@@ -798,7 +802,7 @@ async function resolveFinal(url, redirects = 5) {
       continue;
     }
 
-    if (!r.ok && r.status !== 206) throw new Error(`Origin HTTP ${r.status}`);
+    if (!r.ok && r.status !== 206) throw Object.assign(new Error(`Origin HTTP ${r.status}`), { upstreamStatus: r.status });
     return cur;
   }
   throw new Error("Too many redirects");
@@ -852,7 +856,7 @@ app.all("/api/play/:token", async (req, res) => {
 
   try {
     const url = await getFinalUrl(req.params.token, item);
-    res.setHeader("Cache-Control", "private, max-age=300");
+    res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
     return res.redirect(302, url);
   } catch (e) {
@@ -869,12 +873,12 @@ app.get("/api/resolve/:token", async (req, res) => {
   try {
     if (req.query.fresh) finalCache.map.delete(req.params.token);
     const url = await getFinalUrl(req.params.token, item);
-    res.setHeader("Cache-Control", "private, max-age=120");
+    res.setHeader("Cache-Control", "no-store");
     res.json({ url });
   } catch (e) {
     console.warn("[resolve] failed:", e.message);
     finalCache.map.delete(req.params.token);
-    res.status(502).json({ error: "CDN URL resolve nahi hua" });
+    res.status([401, 403, 429].includes(e.upstreamStatus) ? e.upstreamStatus : 502).json({ error: "CDN URL resolve nahi hua" });
   }
 });
 
@@ -918,11 +922,38 @@ async function proxy(req, res, download = false, srcUrl = null) {
   }
 }
 
-app.all("/api/download/:token", (req, res) =>
-  ["GET", "HEAD"].includes(req.method)
-    ? proxy(req, res, true)
-    : res.sendStatus(405)
-);
+
+app.all("/api/download/:token", async (req, res) => {
+  if (!["GET", "HEAD"].includes(req.method)) {
+    return res.sendStatus(405);
+  }
+
+  const item = getToken(req, res);
+  if (!item) return;
+
+  try {
+    const url = await getFinalUrl(
+      req.params.token,
+      item
+    );
+
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Referrer-Policy", "no-referrer");
+
+    return res.redirect(302, url);
+
+  } catch (error) {
+    console.warn(
+      "[download] Direct CDN failed:",
+      error.message
+    );
+
+    return res.status(502).json({
+      error: "Direct download unavailable",
+      proxyEnabled: false
+    });
+  }
+});
 
 // ==========================================
 // FFPROBE & TRANSCODE
