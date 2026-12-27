@@ -59,7 +59,7 @@ export default function StreamingSection({ streams, loadingStreams, onPlay }) {
     return (
       <div className={`${glass} rounded-2xl p-8 flex items-center justify-center gap-3 text-gray-300`}>
         <Loader2 className="animate-spin text-red-500" size={22} />
-        <span>Streams load ho rahe hain...</span>
+        <span>Streams are loading...</span>
       </div>
     );
   }
