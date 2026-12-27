@@ -1488,7 +1488,6 @@ export default function PlayerModal({
           </div>
         )}
 
-        /* ---------- Video player wrapper ---------- */
 
         <div
           ref={wrapRef}
