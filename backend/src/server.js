@@ -33,6 +33,7 @@ const allowedOrigins = [
   'https://10.57.155.58:5173',
   "https://www.vegafilms.in",
   "https://vegafilms.in",
+  "http://10.57.155.58:5173",
   // iOS (Capacitor)
   "capacitor://localhost",
   "ionic://localhost",

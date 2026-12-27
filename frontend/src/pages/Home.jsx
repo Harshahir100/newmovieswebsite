@@ -94,22 +94,41 @@ export default function Home({ onOpenDetails }) {
 
     const fetchData = async () => {
       try {
-        const [trendingRes, upcomingRes, nowPlayingRes, tvRes, topRes] =
-          await Promise.all([
-            api.get("/trending?type=movie&category=popular"),
-            api.get("/trending?type=movie&category=upcoming"),
-            api.get("/trending?type=tv&category=upcoming"),
-            api.get("/trending?type=movie&category=now_playing"),
-            api.get("/trending?type=tv&category=popular"),
-            // Top 10 ke liye (agar backend me top_rated na ho to fail nahi hoga, fallback chalega)
-            api
-              .get("/trending?type=movie&category=top_rated")
-              .catch(() => null),
-          ]);
+        const requests = [
+          ["Trending", "/trending?type=movie&category=popular"],
+          ["Coming Soon", "/trending?type=movie&category=upcoming"],
+          ["In Theatres", "/trending?type=movie&category=now_playing"],
+          ["Popular TV", "/trending?type=tv&category=popular"],
+          ["Top 10", "/trending?type=movie&category=top_rated"],
+        ];
 
-        const heroResults = trendingRes.data.results || [];
-        setHeroMovies(heroResults.filter((m) => m.backdrop).slice(0, 4));
-        // Only show movies that have not been released yet
+        const responses = await Promise.allSettled(
+          requests.map(([, url]) => api.get(url)),
+        );
+
+        const getResults = (index) => {
+          const response = responses[index];
+
+          if (response.status === "fulfilled") {
+            const results = response.value.data?.results;
+            return Array.isArray(results) ? results : [];
+          }
+
+          console.error(`${requests[index][0]} API failed:`, response.reason);
+
+          return [];
+        };
+
+        const trendingMovies = getResults(0);
+        const upcomingMovies = getResults(1);
+        const nowPlayingMovies = getResults(2);
+        const popularTVSeries = getResults(3);
+        const topRatedMovies = getResults(4);
+
+        // Hero Slider
+        setHeroMovies(trendingMovies.filter((m) => m.backdrop).slice(0, 4));
+
+        // Today's date
         const today = new Date();
         const todayDate = [
           today.getFullYear(),
@@ -117,34 +136,37 @@ export default function Home({ onOpenDetails }) {
           String(today.getDate()).padStart(2, "0"),
         ].join("-");
 
-        const upcomingMovies = (upcomingRes.data.results || [])
-          .filter((movie) => {
-            const releaseDate = movie.release_date;
+        // Coming Soon
+        setComingSoon(
+          upcomingMovies
+            .filter((m) => m.release_date && m.release_date >= todayDate)
+            .sort((a, b) => a.release_date.localeCompare(b.release_date))
+            .slice(0, 10),
+        );
 
-            return (
-              releaseDate && releaseDate !== "" && releaseDate >= todayDate
-            );
-          })
-          .sort((a, b) => {
-            return a.release_date.localeCompare(b.release_date);
-          });
+        // Trending Now
+        setTrending(trendingMovies.slice(0, 10));
 
-        setComingSoon(upcomingMovies.slice(0, 10));
-        setInTheatres(nowPlayingRes.data.results?.slice(0, 10) || []);
-        setTrending(trendingRes.data.results?.slice(0, 10) || []);
-        setPopularTV(tvRes.data.results?.slice(0, 10) || []);
-        const topResults = topRes?.data?.results?.length
-          ? topRes.data.results
-          : heroResults.length > 10
-            ? heroResults.slice(10, 20)
-            : heroResults;
-        setTopTen(topResults.slice(0, 10));
+        // In Theatres
+        setInTheatres(nowPlayingMovies.slice(0, 10));
+
+        // Popular TV Series
+        setPopularTV(popularTVSeries.slice(0, 10));
+
+        // Top 10 Movies with fallback
+        setTopTen(
+          (topRatedMovies.length ? topRatedMovies : trendingMovies).slice(
+            0,
+            10,
+          ),
+        );
       } catch (err) {
         console.error("Home fetch error:", err);
       } finally {
         setLoading(false);
       }
     };
+
     fetchData();
   }, []);
 

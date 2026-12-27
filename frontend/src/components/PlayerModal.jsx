@@ -14,7 +14,9 @@ const MoviPlayer = lazy(() =>
   import("movi-player/react").then((m) => ({ default: m.MoviPlayer })),
 );
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL;
+const API_BASE = import.meta.env.DEV
+  ? ""
+  : (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
 const PREFERRED_QUALITY = ["1080p", "720p", "2160p", "480p", "Unknown"];
 const UNSUPPORTED_AUDIO = ["DTS", "DTS-HD", "TrueHD"];
 const PLAY_TIMEOUT_MS = 10000;
@@ -399,7 +401,8 @@ export default function PlayerModal({
   // Keep fullscreen scoped to this player; never patch browser prototypes.
   useEffect(() => {
     const onFs = () => {
-      const current = document.fullscreenElement || document.webkitFullscreenElement;
+      const current =
+        document.fullscreenElement || document.webkitFullscreenElement;
       const wrap = wrapRef.current;
       setIsFs(cssFs.current || Boolean(wrap && current === wrap));
       bumpUi();
@@ -421,7 +424,8 @@ export default function PlayerModal({
       setIsFs(false);
       return;
     }
-    const current = document.fullscreenElement || document.webkitFullscreenElement;
+    const current =
+      document.fullscreenElement || document.webkitFullscreenElement;
     try {
       if (current) {
         const exit = document.exitFullscreen || document.webkitExitFullscreen;
@@ -456,8 +460,10 @@ export default function PlayerModal({
         }, 120);
       });
     };
-    const observer = typeof ResizeObserver !== "undefined"
-      ? new ResizeObserver(refresh) : null;
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(refresh)
+        : null;
     observer?.observe(wrap);
     window.addEventListener("orientationchange", refresh);
     refresh();
@@ -487,8 +493,17 @@ export default function PlayerModal({
   useEffect(() => {
     const onKey = (e) => {
       if (e.key !== "Escape") return;
-      if (cssFs.current) { cssFs.current = false; setIsFs(false); return; }
-      if (!document.fullscreenElement && !document.webkitFullscreenElement && !inline) onClose();
+      if (cssFs.current) {
+        cssFs.current = false;
+        setIsFs(false);
+        return;
+      }
+      if (
+        !document.fullscreenElement &&
+        !document.webkitFullscreenElement &&
+        !inline
+      )
+        onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -621,32 +636,53 @@ export default function PlayerModal({
       return;
     autoPicked.current = true;
 
-    const best = searchQueue.find(s => plans.get(s.token)?.engine);
+    const best = searchQueue.find((s) => plans.get(s.token)?.engine);
     if (best && best.token !== current?.token) {
-      setCurrentIdx(searchQueue.findIndex(s => s.token === best.token));
+      setCurrentIdx(searchQueue.findIndex((s) => s.token === best.token));
     }
   }, [support, currentPlan, searchQueue, plans, current, loading]);
 
   useEffect(() => {
-    if (!current || !support || !autoPicked.current || !currentPlan?.engine || error) return;
-    const best = searchQueue.find(s => plans.get(s.token)?.engine);
+    if (
+      !current ||
+      !support ||
+      !autoPicked.current ||
+      !currentPlan?.engine ||
+      error
+    )
+      return;
+    const best = searchQueue.find((s) => plans.get(s.token)?.engine);
     if (attempt === 0 && best && best.token !== current.token) return;
     const ctrl = new AbortController();
     let alive = true;
     setResolved(null);
     const fresh = failRef.current[current.token]?.fresh ? "?fresh=1" : "";
-    fetch(`${API_BASE}/api/resolve/${current.token}${fresh}`, { signal: ctrl.signal, cache: "no-store" })
-      .then(async r => {
-        if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
+    fetch(`${API_BASE}/api/resolve/${current.token}${fresh}`, {
+      signal: ctrl.signal,
+      cache: "no-store",
+    })
+      .then(async (r) => {
+        if (!r.ok)
+          throw Object.assign(new Error(`HTTP ${r.status}`), {
+            status: r.status,
+          });
         return r.json();
       })
-      .then(d => { if (alive && d.url) setResolved({ token: current.token, url: d.url }); })
-      .catch(err => {
+      .then((d) => {
+        if (alive && d.url) setResolved({ token: current.token, url: d.url });
+      })
+      .catch((err) => {
         if (!alive || err.name === "AbortError") return;
-        if ([401,403,429].includes(err.status)) setError("Provider denied access or rate limit reached. Please try later.");
+        if ([401, 403, 429].includes(err.status))
+          setError(
+            "Provider denied access or rate limit reached. Please try later.",
+          );
         else onNativeFail();
       });
-    return () => { alive = false; ctrl.abort(); };
+    return () => {
+      alive = false;
+      ctrl.abort();
+    };
   }, [current?.token, attempt, support, currentPlan?.engine, error]);
 
   const engine =
@@ -687,7 +723,6 @@ export default function PlayerModal({
         return;
       }
       target = el;
-
     };
     attach();
 
@@ -886,7 +921,9 @@ export default function PlayerModal({
 
         <div
           ref={wrapRef}
-          data-series-fullscreen={episodeKey != null && isFs ? "true" : undefined}
+          data-series-fullscreen={
+            episodeKey != null && isFs ? "true" : undefined
+          }
           onPointerMove={bumpUi}
           onPointerDown={bumpUi}
           onTouchStart={bumpUi}
@@ -1038,10 +1075,14 @@ export default function PlayerModal({
                   width: "100%",
                   height: "100%",
                   display: "block",
-                  ...(episodeKey != null && isFs ? {
-                    position: "absolute", inset: 0,
-                    maxWidth: "none", maxHeight: "none",
-                  } : {}),
+                  ...(episodeKey != null && isFs
+                    ? {
+                        position: "absolute",
+                        inset: 0,
+                        maxWidth: "none",
+                        maxHeight: "none",
+                      }
+                    : {}),
                   background: "#000",
                 }}
                 onError={onNativeFail}

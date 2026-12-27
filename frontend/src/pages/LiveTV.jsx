@@ -31,9 +31,9 @@ import {
   BookOpen,
 } from "lucide-react";
 
-const API_URL =
-  import.meta.env.VITE_API_URL ||
-  "http://localhost:5000/api/live";
+const API_URL = import.meta.env.DEV
+  ? "/api/live"
+  : `${(import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "")}/api/live`;
 
 const glass =
   "bg-[#0d0709]/80 backdrop-blur-2xl border border-white/10 shadow-[0_20px_60px_rgba(0,0,0,0.7)]";
