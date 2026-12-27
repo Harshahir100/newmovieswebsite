@@ -18,7 +18,7 @@ export const FFPROBE = process.env.FFPROBE_PATH || "ffprobe";
 // Frontend CORS configuration
 export const FRONTEND_ORIGINS = (
   process.env.FRONTEND_ORIGINS ||
-  "https://newmovieswebsite.vercel.app"
+  ""
 )
   .split(",")
   .map((s) => s.trim())

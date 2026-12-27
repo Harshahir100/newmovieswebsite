@@ -24,11 +24,23 @@ const GENRE_MAP = {
   10765: "Sci-Fi & Fantasy", 10766: "Soap", 10767: "Talk", 10768: "War & Politics",
 };
 
+const IMG_BASE = "https://image.tmdb.org/t/p";
+
+// Build a responsive srcSet from a TMDB path and a list of widths.
+// Widths must be valid TMDB sizes for the image type.
+function buildSrcSet(path, widths) {
+  if (!path) return null;
+  return widths.map((w) => `${IMG_BASE}/w${w}${path} ${w}w`).join(", ");
+}
+
 export function formatMedia(m, type) {
   // list endpoints -> genre_ids, details endpoints -> genres: [{ id, name }]
   const fromIds = (m.genre_ids || []).map((id) => GENRE_MAP[id]);
   const fromObjs = (m.genres || []).map((g) => g.name);
   const genres = [...new Set([...fromIds, ...fromObjs].filter(Boolean))];
+
+  const posterPath = m.poster_path || null;
+  const backdropPath = m.backdrop_path || null;
 
   return {
     tmdb_id: m.id,
@@ -36,8 +48,15 @@ export function formatMedia(m, type) {
     release_date: m.release_date || m.first_air_date || "",
     rating: Number(m.vote_average || 0),
     overview: m.overview || "",
-    poster: m.poster_path ? `https://image.tmdb.org/t/p/w500${m.poster_path}` : null,
-    backdrop: m.backdrop_path ? `https://image.tmdb.org/t/p/original${m.backdrop_path}` : null,
+
+    // Default (fallback) URLs — kept for backward compatibility
+    poster: posterPath ? `${IMG_BASE}/w342${posterPath}` : null,
+    backdrop: backdropPath ? `${IMG_BASE}/w780${backdropPath}` : null,
+
+    // Responsive sources — browser picks the best one
+    posterSrcSet: buildSrcSet(posterPath, [185, 342, 500]),
+    backdropSrcSet: buildSrcSet(backdropPath, [300, 780, 1280]),
+
     media_type: type,
     runtime: null, // enrichMedia() fills this
     genres: genres.length ? genres : [type === "tv" ? "Series" : "Movie"],

@@ -1,3 +1,4 @@
+// frontend/src/components/MovieCard.jsx
 import { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Play, Plus, Star, ChevronDown, Check } from "lucide-react";
@@ -43,7 +44,7 @@ const PANEL_H = 170; // popup ke neeche wale details panel ki lagbhag height
 const circleBtn =
   "shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-white bg-white/10 hover:bg-white/20 border border-white/30 backdrop-blur-md transition focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70";
 
-export default function MovieCard({ movie, onClick, hideTitle = false }) {
+export default function MovieCard({ movie, onClick, hideTitle = false, priority = false }) {
   const [isAdded, setIsAdded] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   const [info, setInfo] = useState(
@@ -144,12 +145,21 @@ export default function MovieCard({ movie, onClick, hideTitle = false }) {
 
   const openDetails = () => onClick?.(movie);
 
+  // Responsive poster: srcSet + sizes so the browser picks 185/342/500.
+  // `priority` cards (first hero/above-the-fold) load eagerly with high fetchPriority;
+  // everything else is lazy + async decode.
   const poster =
     movie.poster && !imgFailed ? (
       <img
         src={movie.poster}
+        srcSet={movie.posterSrcSet || undefined}
+        sizes="(max-width: 640px) 132px, (max-width: 768px) 150px, (max-width: 1024px) 170px, 180px"
         alt={movie.title}
-        loading="lazy"
+        loading={priority ? "eager" : "lazy"}
+        fetchPriority={priority ? "high" : "auto"}
+        decoding={priority ? "sync" : "async"}
+        width={180}
+        height={270}
         className="w-full h-full object-cover"
         onError={() => setImgFailed(true)}
       />

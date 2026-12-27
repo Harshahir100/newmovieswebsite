@@ -1,3 +1,4 @@
+// frontend/src/components/HeroSlider.jsx
 import { useState, useEffect, useRef } from "react";
 import { Play, Info } from "lucide-react";
 
@@ -53,18 +54,31 @@ export default function HeroSlider({ movies, onOpenDetails, onIndexChange }) {
       onTouchEnd={onTouchEnd}
       className="relative w-full h-[75vh] min-h-[520px] md:h-[78vh]"
     >
-      {/* ---------- Sharp poster (bottom me fade) ---------- */}
+      {/* ---------- Sharp poster (bottom me fade) ----------
+          Only the active slide loads its image. The first slide is eager + high priority
+          (LCP candidate); subsequent slides load on demand when they become active. */}
       <div className="absolute inset-0 overflow-hidden" style={fadeMask}>
-        {movies.map((m, i) => (
-          <img
-            key={m.tmdb_id}
-            src={m.backdrop}
-            alt={i === idx ? m.title : ""}
-            className={`absolute inset-0 h-full w-full object-cover object-[center_20%] transition-[opacity,transform] duration-[1400ms] ease-out motion-reduce:transition-none ${
-              i === idx ? "opacity-100 scale-100" : "opacity-0 scale-110"
-            }`}
-          />
-        ))}
+        {movies.map((m, i) => {
+          const isActive = i === idx;
+          const isFirst = i === 0;
+          return (
+            <img
+              key={m.tmdb_id}
+              src={isActive ? m.backdrop : undefined}
+              srcSet={isActive ? m.backdropSrcSet : undefined}
+              sizes="100vw"
+              alt={isActive ? m.title : ""}
+              loading={isFirst ? "eager" : "lazy"}
+              fetchPriority={isFirst ? "high" : "auto"}
+              decoding="async"
+              width={1280}
+              height={720}
+              className={`absolute inset-0 h-full w-full object-cover object-[center_20%] transition-[opacity,transform] duration-[1400ms] ease-out motion-reduce:transition-none ${
+                isActive ? "opacity-100 scale-100" : "opacity-0 scale-110"
+              }`}
+            />
+          );
+        })}
       </div>
 
       {/* ---------- Progressive blur (poster neeche se blur) ---------- */}
@@ -84,6 +98,8 @@ export default function HeroSlider({ movies, onOpenDetails, onIndexChange }) {
           <img
             src={hero.logo}
             alt={hero.title}
+            loading="eager"
+            decoding="async"
             className="max-h-24 sm:max-h-32 md:max-h-40 w-auto max-w-full mb-4 drop-shadow-[0_4px_20px_rgba(0,0,0,0.8)]"
           />
         ) : (
@@ -143,7 +159,8 @@ export default function HeroSlider({ movies, onOpenDetails, onIndexChange }) {
         HD
       </div>
 
-      {/* ---------- Thumbnails (xl+) ---------- */}
+      {/* ---------- Thumbnails (xl+) ----------
+          Thumbnails load lazily; they don't compete with the main backdrop. */}
       {count > 1 && (
         <div className="hidden xl:flex absolute z-20 bottom-36 right-12 gap-3 p-2 rounded-2xl bg-white/[0.08] backdrop-blur-2xl border border-white/15 shadow-[0_10px_40px_rgba(0,0,0,0.5)]">
           {movies.map((m, i) => (
@@ -157,7 +174,17 @@ export default function HeroSlider({ movies, onOpenDetails, onIndexChange }) {
                   : "ring-1 ring-white/20 opacity-60 hover:opacity-100"
               }`}
             >
-              <img src={m.backdrop} alt="" className="w-full h-full object-cover" />
+              <img
+                src={m.backdrop}
+                srcSet={m.backdropSrcSet}
+                sizes="96px"
+                alt=""
+                loading="lazy"
+                decoding="async"
+                width={96}
+                height={54}
+                className="w-full h-full object-cover"
+              />
             </button>
           ))}
         </div>

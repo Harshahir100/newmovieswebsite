@@ -1,3 +1,4 @@
+// frontend/src/components/Top10Row.jsx
 import SectionRow from "./SectionRow";
 import MovieCard from "./MovieCard";
 

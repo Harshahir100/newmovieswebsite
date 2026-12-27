@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+// frontend/src/pages/Home.jsx
+import { useEffect, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../api/client";
 import HeroSlider from "../components/HeroSlider";
@@ -6,6 +7,7 @@ import SectionRow from "../components/SectionRow";
 import MovieCard from "../components/MovieCard";
 import PlatformStrip from "../components/PlatformStrip";
 import Top10Row from "../components/Top10Row";
+import LazySection from "../components/LazySection";
 import { Play } from "lucide-react";
 
 /* ---------- Glass loading skeleton ---------- */
@@ -25,9 +27,26 @@ function HomeSkeleton() {
   );
 }
 
+/* ---------- Section skeleton (used as LazySection fallback) ---------- */
+function SectionSkeleton() {
+  return (
+    <div className="mt-8">
+      <div className="h-6 w-40 rounded-lg bg-white/5 animate-pulse motion-reduce:animate-none mb-3" />
+      <div className="flex gap-3 overflow-hidden">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <div
+            key={i}
+            className="min-w-[132px] md:min-w-[170px] aspect-[2/3] rounded-2xl bg-white/5 border border-white/10 backdrop-blur-xl animate-pulse motion-reduce:animate-none"
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /* ---------- Continue Watching glass card ---------- */
 function ContinueCard({ item, onOpenDetails }) {
-  const progress = Math.min(Math.max(item.progress ?? 33, 4), 100); // item.progress (0-100) ho to use hoga
+  const progress = Math.min(Math.max(item.progress ?? 33, 4), 100);
 
   return (
     <button
@@ -39,6 +58,9 @@ function ContinueCard({ item, onOpenDetails }) {
         src={item.poster}
         alt={item.title}
         loading="lazy"
+        decoding="async"
+        width={200}
+        height={300}
         className="w-full aspect-[2/3] object-cover transition-transform duration-500 group-hover:scale-105 motion-reduce:transition-none"
       />
       <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/10 to-black/30" />
@@ -69,8 +91,30 @@ function ContinueCard({ item, onOpenDetails }) {
   );
 }
 
+// Module-level abortable fetch helper with in-flight dedupe.
+const inflight = new Map();
+async function fetchResults(url) {
+  if (inflight.has(url)) return inflight.get(url);
+  const p = api
+    .get(url)
+    .then((response) => {
+      const results = response.data?.results;
+      return Array.isArray(results) ? results : [];
+    })
+    .catch((error) => {
+      console.error("API failed:", url, error);
+      return [];
+    })
+    .finally(() => {
+      inflight.delete(url);
+    });
+  inflight.set(url, p);
+  return p;
+}
+
 export default function Home({ onOpenDetails }) {
   const navigate = useNavigate();
+
   const [heroMovies, setHeroMovies] = useState([]);
   const [comingSoon, setComingSoon] = useState([]);
   const [inTheatres, setInTheatres] = useState([]);
@@ -78,12 +122,18 @@ export default function Home({ onOpenDetails }) {
   const [popularTV, setPopularTV] = useState([]);
   const [topTen, setTopTen] = useState([]);
   const [continueWatching, setContinueWatching] = useState([]);
+
   const [loading, setLoading] = useState(true);
-  const [activeIdx, setActiveIdx] = useState(0); // hero ki current slide
+  const [activeIdx, setActiveIdx] = useState(0);
+
+  // Track which sections have requested their data (so LazySection reveals
+  // don't refetch on re-mount).
+  const requested = useRef(new Set());
 
   // "View All" kahan jaye - apne route ke hisaab se badlo
   const viewAll = () => navigate("/categories");
 
+  // ---- Continue Watching: read from localStorage once ----
   useEffect(() => {
     try {
       const saved = localStorage.getItem("continueWatching");
@@ -91,104 +141,90 @@ export default function Home({ onOpenDetails }) {
     } catch {
       setContinueWatching([]);
     }
-
-    const fetchData = async () => {
-      try {
-        const requests = [
-          ["Trending", "/trending?type=movie&category=popular"],
-          ["Coming Soon", "/trending?type=movie&category=upcoming"],
-          ["In Theatres", "/trending?type=movie&category=now_playing"],
-          ["Popular TV", "/trending?type=tv&category=popular"],
-          ["Top 10", "/trending?type=movie&category=top_rated"],
-        ];
-
-        const responses = await Promise.allSettled(
-          requests.map(([, url]) => api.get(url)),
-        );
-
-        const getResults = (index) => {
-          const response = responses[index];
-
-          if (response.status === "fulfilled") {
-            const results = response.value.data?.results;
-            return Array.isArray(results) ? results : [];
-          }
-
-          console.error(`${requests[index][0]} API failed:`, response.reason);
-
-          return [];
-        };
-
-        const trendingMovies = getResults(0);
-        const upcomingMovies = getResults(1);
-        const nowPlayingMovies = getResults(2);
-        const popularTVSeries = getResults(3);
-        const topRatedMovies = getResults(4);
-
-        // Hero Slider
-        setHeroMovies(trendingMovies.filter((m) => m.backdrop).slice(0, 4));
-
-        // Today's date
-        const today = new Date();
-        const todayDate = [
-          today.getFullYear(),
-          String(today.getMonth() + 1).padStart(2, "0"),
-          String(today.getDate()).padStart(2, "0"),
-        ].join("-");
-
-        // Coming Soon
-        setComingSoon(
-          upcomingMovies
-            .filter((m) => m.release_date && m.release_date >= todayDate)
-            .sort((a, b) => a.release_date.localeCompare(b.release_date))
-            .slice(0, 10),
-        );
-
-        // Trending Now
-        setTrending(trendingMovies.slice(0, 10));
-
-        // In Theatres
-        setInTheatres(nowPlayingMovies.slice(0, 10));
-
-        // Popular TV Series
-        setPopularTV(popularTVSeries.slice(0, 10));
-
-        // Top 10 Movies with fallback
-        setTopTen(
-          (topRatedMovies.length ? topRatedMovies : trendingMovies).slice(
-            0,
-            10,
-          ),
-        );
-      } catch (err) {
-        console.error("Home fetch error:", err);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchData();
   }, []);
+
+  // ---- Critical path: hero + trending (above the fold) ----
+  // Fires immediately. Everything else is deferred until its section scrolls
+  // near the viewport.
+  useEffect(() => {
+    fetchResults("/trending?type=movie&category=popular")
+      .then((movies) => {
+        setHeroMovies(movies.filter((m) => m.backdrop).slice(0, 4));
+        setTrending(movies.slice(0, 10));
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  // Deferred loaders — each is idempotent and only runs once.
+  const loadComingSoon = () => {
+    if (requested.current.has("comingSoon")) return;
+    requested.current.add("comingSoon");
+    fetchResults("/trending?type=movie&category=upcoming").then((movies) => {
+      const today = new Date();
+      const todayDate = [
+        today.getFullYear(),
+        String(today.getMonth() + 1).padStart(2, "0"),
+        String(today.getDate()).padStart(2, "0"),
+      ].join("-");
+
+      setComingSoon(
+        movies
+          .filter((m) => m.release_date && m.release_date >= todayDate)
+          .sort((a, b) => a.release_date.localeCompare(b.release_date))
+          .slice(0, 10)
+      );
+    });
+  };
+
+  const loadInTheatres = () => {
+    if (requested.current.has("inTheatres")) return;
+    requested.current.add("inTheatres");
+    fetchResults("/trending?type=movie&category=now_playing").then((movies) =>
+      setInTheatres(movies.slice(0, 10))
+    );
+  };
+
+  const loadPopularTV = () => {
+    if (requested.current.has("popularTV")) return;
+    requested.current.add("popularTV");
+    fetchResults("/trending?type=tv&category=popular").then((movies) =>
+      setPopularTV(movies.slice(0, 10))
+    );
+  };
+
+  const loadTopTen = () => {
+    if (requested.current.has("topTen")) return;
+    requested.current.add("topTen");
+    fetchResults("/trending?type=movie&category=top_rated").then((movies) =>
+      setTopTen(movies.slice(0, 10))
+    );
+  };
 
   if (loading) return <HomeSkeleton />;
 
   return (
     <div className="relative w-full min-h-screen bg-[#09060a] text-white overflow-x-hidden">
-      {/* Page background = current slide ke poster ka blurred rang (poori page par) */}
+      {/* Page background = current slide ka poster ka blurred rang (poori page par) */}
       <div
         aria-hidden
         className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#09060a]"
       >
-        {heroMovies.map((m, i) => (
+        {heroMovies[activeIdx]?.backdrop && (
           <img
-            key={m.tmdb_id}
-            src={m.backdrop}
+            src={heroMovies[activeIdx].backdrop.replace(
+              /\/t\/p\/[^/]+\//,
+              "/t/p/w300/"
+            )}
             alt=""
-            className={`absolute inset-0 h-full w-full object-cover scale-150 blur-3xl saturate-[1.6] transition-opacity duration-[1400ms] motion-reduce:transition-none ${
-              i === activeIdx ? "opacity-70" : "opacity-0"
-            }`}
+            decoding="async"
+            loading="lazy"
+            fetchPriority="low"
+            width={300}
+            height={169}
+            className="absolute inset-0 h-full w-full object-cover scale-150 blur-3xl saturate-[1.6] opacity-70"
           />
-        ))}
+        )}
+
         <div className="absolute inset-0 bg-black/30" />
         <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/60 to-transparent" />
       </div>
@@ -215,38 +251,77 @@ export default function Home({ onOpenDetails }) {
             </SectionRow>
           )}
 
-          <SectionRow title="Coming Soon" onViewAll={viewAll}>
-            {comingSoon.map((m) => (
-              <MovieCard key={m.tmdb_id} movie={m} onClick={onOpenDetails} />
-            ))}
-          </SectionRow>
-
+          {/* Above-the-fold section: first cards get priority image loading */}
           <SectionRow title="Trending Now" onViewAll={viewAll}>
-            {trending.map((m) => (
-              <MovieCard key={m.tmdb_id} movie={m} onClick={onOpenDetails} />
+            {trending.map((m, i) => (
+              <MovieCard
+                key={m.tmdb_id}
+                movie={m}
+                onClick={onOpenDetails}
+                priority={i < 4}
+              />
             ))}
           </SectionRow>
 
-          <Top10Row
-            title="Top 10 Movies"
-            movies={topTen}
-            onOpenDetails={onOpenDetails}
-            onViewAll={viewAll}
-          />
+          {/* Below-the-fold sections: lazy-mounted AND lazily fetched */}
+          <LazySection fallback={<SectionSkeleton />}>
+            <ComingSoonGate onVisible={loadComingSoon} />
+            <SectionRow title="Coming Soon" onViewAll={viewAll}>
+              {comingSoon.map((m) => (
+                <MovieCard key={m.tmdb_id} movie={m} onClick={onOpenDetails} />
+              ))}
+            </SectionRow>
+          </LazySection>
 
-          <SectionRow title="In Theatres" onViewAll={viewAll}>
-            {inTheatres.map((m) => (
-              <MovieCard key={m.tmdb_id} movie={m} onClick={onOpenDetails} />
-            ))}
-          </SectionRow>
+          <LazySection fallback={<SectionSkeleton />}>
+            <TopTenGate onVisible={loadTopTen} />
+            <Top10Row
+              title="Top 10 Movies"
+              movies={topTen.length ? topTen : trending}
+              onOpenDetails={onOpenDetails}
+              onViewAll={viewAll}
+            />
+          </LazySection>
 
-          <SectionRow title="Popular TV Series" onViewAll={viewAll}>
-            {popularTV.map((m) => (
-              <MovieCard key={m.tmdb_id} movie={m} onClick={onOpenDetails} />
-            ))}
-          </SectionRow>
+          <LazySection fallback={<SectionSkeleton />}>
+            <InTheatresGate onVisible={loadInTheatres} />
+            <SectionRow title="In Theatres" onViewAll={viewAll}>
+              {inTheatres.map((m) => (
+                <MovieCard key={m.tmdb_id} movie={m} onClick={onOpenDetails} />
+              ))}
+            </SectionRow>
+          </LazySection>
+
+          <LazySection fallback={<SectionSkeleton />}>
+            <PopularTVGate onVisible={loadPopularTV} />
+            <SectionRow title="Popular TV Series" onViewAll={viewAll}>
+              {popularTV.map((m) => (
+                <MovieCard key={m.tmdb_id} movie={m} onClick={onOpenDetails} />
+              ))}
+            </SectionRow>
+          </LazySection>
         </div>
       </div>
     </div>
   );
+}
+
+/* ---------- Tiny gate components ----------
+   These mount inside a LazySection and fire the section's loader the moment
+   they mount (i.e. when the section is near the viewport). They render nothing. */
+function ComingSoonGate({ onVisible }) {
+  useEffect(() => { onVisible(); }, [onVisible]);
+  return null;
+}
+function TopTenGate({ onVisible }) {
+  useEffect(() => { onVisible(); }, [onVisible]);
+  return null;
+}
+function InTheatresGate({ onVisible }) {
+  useEffect(() => { onVisible(); }, [onVisible]);
+  return null;
+}
+function PopularTVGate({ onVisible }) {
+  useEffect(() => { onVisible(); }, [onVisible]);
+  return null;
 }

@@ -17,14 +17,18 @@ async function fetchPage({ type, genre, provider, page }) {
         page,
         sort_by: "popularity.desc",
         ...(genre ? { with_genres: genre } : {}),
-        ...(provider ? { with_watch_providers: provider, watch_region: WATCH_REGION } : {}),
+        ...(provider
+          ? { with_watch_providers: provider, watch_region: WATCH_REGION }
+          : {}),
       },
     });
     return res.data;
   } catch (err) {
     // Plain "All Movies / All Series" ke liye trending se fallback
     if (!genre && !provider) {
-      const res = await api.get("/trending", { params: { type, category: "popular", page } });
+      const res = await api.get("/trending", {
+        params: { type, category: "popular", page },
+      });
       return res.data;
     }
     throw err;
@@ -34,7 +38,13 @@ async function fetchPage({ type, genre, provider, page }) {
 const idOf = (m) => m.tmdb_id ?? m.id;
 
 // Parent me `key` do (type-genre-provider) taaki filter badalte hi state reset ho jaye
-export default function ContentGrid({ type, genre, provider, onOpenDetails, emptyText }) {
+export default function ContentGrid({
+  type,
+  genre,
+  provider,
+  onOpenDetails,
+  emptyText,
+}) {
   const [items, setItems] = useState([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
@@ -55,10 +65,20 @@ export default function ContentGrid({ type, genre, provider, onOpenDetails, empt
           const seen = new Set(prev.map(idOf));
           return [...prev, ...results.filter((m) => !seen.has(idOf(m)))];
         });
-        setHasMore(data?.total_pages ? page < data.total_pages : results.length > 0);
+        setHasMore(
+          data?.total_pages ? page < data.total_pages : results.length > 0,
+        );
       })
       .catch((e) => {
-        console.error("ContentGrid load failed:", e);
+        console.error("ContentGrid load failed:", {
+          status: e.response?.status,
+          code: e.code,
+          message: e.message,
+          type,
+          genre,
+          provider,
+          page,
+        });
         if (!cancelled) setError(true);
       })
       .finally(() => !cancelled && setLoading(false));
@@ -74,7 +94,7 @@ export default function ContentGrid({ type, genre, provider, onOpenDetails, empt
     if (!el) return;
     const io = new IntersectionObserver(
       ([e]) => e.isIntersecting && setPage((p) => p + 1),
-      { rootMargin: "600px" }
+      { rootMargin: "600px" },
     );
     io.observe(el);
     return () => io.disconnect();
@@ -123,7 +143,9 @@ export default function ContentGrid({ type, genre, provider, onOpenDetails, empt
         ))}
       </div>
       <div ref={sentinel} className="h-10" />
-      {loading && <p className="text-center text-white/50 text-sm py-4">Loading more…</p>}
+      {loading && (
+        <p className="text-center text-white/50 text-sm py-4">Loading more…</p>
+      )}
     </>
   );
 }

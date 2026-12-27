@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, lazy, Suspense } from "react";
 
 import {
   BrowserRouter as Router,
@@ -14,14 +14,17 @@ import api from "./api/client";
 import Header from "./components/Header";
 import MovieCard from "./components/MovieCard";
 
-import Home from "./pages/Home";
-import Platforms from "./pages/Platforms";
-import Categories from "./pages/Categories";
-import SeriesDetails from "./pages/SeriesDetails";
-import WatchPage from "./pages/WatchPage";
-import MovieDetails from "./pages/MovieDetails";
-import Browse from "./pages/Browse";
-import LiveTV from "./pages/LiveTV"; // <--- Import kiya
+// Route-level code splitting: each page becomes its own chunk.
+// Player libraries (hls.js, video.js, etc.) live inside WatchPage's chunk and
+// are only downloaded when the user navigates to a watch route.
+const Home = lazy(() => import("./pages/Home"));
+const Platforms = lazy(() => import("./pages/Platforms"));
+const Categories = lazy(() => import("./pages/Categories"));
+const SeriesDetails = lazy(() => import("./pages/SeriesDetails"));
+const WatchPage = lazy(() => import("./pages/WatchPage"));
+const MovieDetails = lazy(() => import("./pages/MovieDetails"));
+const Browse = lazy(() => import("./pages/Browse"));
+const LiveTV = lazy(() => import("./pages/LiveTV"));
 
 const SEARCH_SCROLL_CSS = `
 /* Main website scrollbar */
@@ -73,6 +76,14 @@ body::-webkit-scrollbar-thumb {
   background: #ef4444;
 }
 `;
+
+// ==================================
+// ROUTE FALLBACK (lightweight, matches app bg to avoid white flash)
+// ==================================
+
+function RouteFallback() {
+  return <div className="min-h-screen bg-[#09080d]" />;
+}
 
 // ==================================
 // APP CONTENT
@@ -276,56 +287,58 @@ function AppContent() {
       ================================== */}
 
       <main>
-        <Routes>
-          {/* HOME */}
+        <Suspense fallback={<RouteFallback />}>
+          <Routes>
+            {/* HOME */}
 
-          <Route path="/" element={<Home onOpenDetails={openDetails} />} />
+            <Route path="/" element={<Home onOpenDetails={openDetails} />} />
 
-          {/* PLATFORMS */}
+            {/* PLATFORMS */}
 
-          <Route
-            path="/platforms"
-            element={<Platforms onOpenDetails={openDetails} />}
-          />
+            <Route
+              path="/platforms"
+              element={<Platforms onOpenDetails={openDetails} />}
+            />
 
-          {/* CATEGORIES */}
+            {/* CATEGORIES */}
 
-          <Route path="/categories" element={<Categories />} />
+            <Route path="/categories" element={<Categories />} />
 
-          {/* MOVIE DETAILS */}
+            {/* MOVIE DETAILS */}
 
-          <Route path="/movie/:id" element={<MovieDetails />} />
+            <Route path="/movie/:id" element={<MovieDetails />} />
 
-          {/* SERIES DETAILS */}
+            {/* SERIES DETAILS */}
 
-          <Route path="/tv/:id" element={<SeriesDetails />} />
+            <Route path="/tv/:id" element={<SeriesDetails />} />
 
-          {/* WATCH PAGE */}
+            {/* WATCH PAGE */}
 
-          <Route
-            path="/watch/:type/:id/:season/:episode"
-            element={<WatchPage />}
-          />
-          <Route path="/watch/:id" element={<WatchPage />} />
+            <Route
+              path="/watch/:type/:id/:season/:episode"
+              element={<WatchPage />}
+            />
+            <Route path="/watch/:id" element={<WatchPage />} />
 
-          <Route
-            path="/movies"
-            element={<Browse onOpenDetails={openDetails} />}
-          />
+            <Route
+              path="/movies"
+              element={<Browse onOpenDetails={openDetails} />}
+            />
 
-          {/* BROWSE SERIES */}
+            {/* BROWSE SERIES */}
 
-          <Route
-            path="/series"
-            element={<Browse onOpenDetails={openDetails} />}
-          />
-          <Route path="/live-tv" element={<LiveTV />} />
+            <Route
+              path="/series"
+              element={<Browse onOpenDetails={openDetails} />}
+            />
+            <Route path="/live-tv" element={<LiveTV />} />
 
-          <Route
-            path="/browse"
-            element={<Browse onOpenDetails={openDetails} />}
-          />
-        </Routes>
+            <Route
+              path="/browse"
+              element={<Browse onOpenDetails={openDetails} />}
+            />
+          </Routes>
+        </Suspense>
       </main>
     </div>
   );
