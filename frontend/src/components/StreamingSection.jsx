@@ -59,7 +59,7 @@ export default function StreamingSection({ streams, loadingStreams, onPlay }) {
     return (
       <div className={`${glass} rounded-2xl p-8 flex items-center justify-center gap-3 text-gray-300`}>
         <Loader2 className="animate-spin text-red-500" size={22} />
-        <span>Streams are loading...</span>
+        <span>The streams are loading...</span>
       </div>
     );
   }
@@ -68,7 +68,7 @@ export default function StreamingSection({ streams, loadingStreams, onPlay }) {
     return (
       <div className={`${glass} rounded-2xl p-8 text-center text-gray-400`}>
         <AlertCircle className="mx-auto mb-3 text-yellow-500" size={28} />
-        <p>Is movie ke liye abhi koi stream available nahi hai.</p>
+        <p>No streams are currently available..</p>
       </div>
     );
   }
@@ -218,7 +218,7 @@ export default function StreamingSection({ streams, loadingStreams, onPlay }) {
 
       <div className="px-5 sm:px-6 py-3 border-t border-white/10 text-[11px] sm:text-xs text-gray-500 flex items-center gap-2">
         <AlertCircle size={12} />
-        <span>Cached streams sabse pehle chalti hain. H.264 broad compatibility ke liye best hai.</span>
+        {/* <span>Cached streams sabse pehle chalti hain. H.264 broad compatibility ke liye best hai.</span> */}
       </div>
     </div>
   );

@@ -1,14 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import api from "../api/client";
 import MovieCard from "./MovieCard";
+import { getProviderFilters } from "../data/ottPlatforms";
 
-// Platform ke liye region. Apne hisaab se badlo ("IN", "US" ...)
-const WATCH_REGION = "IN";
+/* ---------- Fetch Movies / TV Shows ---------- */
 
-/*
-  Backend ka /discover route ye params TMDB /discover tak forward karna chahiye:
-  type (movie|tv), page, sort_by, with_genres, with_watch_providers, watch_region
-*/
 async function fetchPage({ type, genre, provider, page }) {
   try {
     const res = await api.get("/discover", {
@@ -16,28 +12,43 @@ async function fetchPage({ type, genre, provider, page }) {
         type,
         page,
         sort_by: "popularity.desc",
-        ...(genre ? { with_genres: genre } : {}),
+
+        ...(genre
+          ? { with_genres: genre }
+          : {}),
+
         ...(provider
-          ? { with_watch_providers: provider, watch_region: WATCH_REGION }
+          ? getProviderFilters(provider)
           : {}),
       },
     });
+
     return res.data;
   } catch (err) {
-    // Plain "All Movies / All Series" ke liye trending se fallback
+    // Existing fallback for All Movies / All Series.
+
     if (!genre && !provider) {
       const res = await api.get("/trending", {
-        params: { type, category: "popular", page },
+        params: {
+          type,
+          category: "popular",
+          page,
+        },
       });
+
       return res.data;
     }
+
     throw err;
   }
 }
 
 const idOf = (m) => m.tmdb_id ?? m.id;
 
-// Parent me `key` do (type-genre-provider) taaki filter badalte hi state reset ho jaye
+/* ==========================================
+   CONTENT GRID
+========================================== */
+
 export default function ContentGrid({
   type,
   genre,
@@ -50,23 +61,46 @@ export default function ContentGrid({
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
-  const [tick, setTick] = useState(0); // retry
+  const [tick, setTick] = useState(0);
+
   const sentinel = useRef(null);
+
+  /* ---------- Load content ---------- */
 
   useEffect(() => {
     let cancelled = false;
+
     setLoading(true);
     setError(false);
-    fetchPage({ type, genre, provider, page })
+
+    fetchPage({
+      type,
+      genre,
+      provider,
+      page,
+    })
       .then((data) => {
         if (cancelled) return;
+
         const results = data?.results || [];
+
         setItems((prev) => {
-          const seen = new Set(prev.map(idOf));
-          return [...prev, ...results.filter((m) => !seen.has(idOf(m)))];
+          const seen = new Set(
+            prev.map(idOf)
+          );
+
+          return [
+            ...prev,
+            ...results.filter(
+              (m) => !seen.has(idOf(m))
+            ),
+          ];
         });
+
         setHasMore(
-          data?.total_pages ? page < data.total_pages : results.length > 0,
+          data?.total_pages
+            ? page < data.total_pages
+            : results.length > 0
         );
       })
       .catch((e) => {
@@ -79,26 +113,50 @@ export default function ContentGrid({
           provider,
           page,
         });
-        if (!cancelled) setError(true);
+
+        if (!cancelled) {
+          setError(true);
+        }
       })
-      .finally(() => !cancelled && setLoading(false));
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
     return () => {
       cancelled = true;
     };
   }, [page, tick, type, genre, provider]);
 
-  // Neeche scroll karne par agla page apne aap
+  /* ---------- Infinite Scroll ---------- */
+
   useEffect(() => {
-    if (!hasMore || loading || error) return;
+    if (!hasMore || loading || error) {
+      return;
+    }
+
     const el = sentinel.current;
+
     if (!el) return;
+
     const io = new IntersectionObserver(
-      ([e]) => e.isIntersecting && setPage((p) => p + 1),
-      { rootMargin: "600px" },
+      ([e]) => {
+        if (e.isIntersecting) {
+          setPage((p) => p + 1);
+        }
+      },
+      {
+        rootMargin: "600px",
+      }
     );
+
     io.observe(el);
+
     return () => io.disconnect();
   }, [hasMore, loading, error, items.length]);
+
+  /* ---------- Loading Skeleton ---------- */
 
   if (loading && items.length === 0) {
     return (
@@ -113,10 +171,15 @@ export default function ContentGrid({
     );
   }
 
+  /* ---------- Error State ---------- */
+
   if (error && items.length === 0) {
     return (
       <div className="rounded-3xl bg-white/[0.05] backdrop-blur-xl border border-white/10 p-8 text-center">
-        <p className="text-white/80 mb-4">Couldn't load titles right now.</p>
+        <p className="text-white/80 mb-4">
+          Couldn't load titles right now.
+        </p>
+
         <button
           onClick={() => setTick((t) => t + 1)}
           className="px-6 py-2.5 rounded-full font-bold text-sm bg-gradient-to-b from-red-500 to-red-700 border border-red-300/30 shadow-[0_0_24px_rgba(229,9,20,0.45)] hover:brightness-110 transition"
@@ -127,6 +190,8 @@ export default function ContentGrid({
     );
   }
 
+  /* ---------- Empty State ---------- */
+
   if (!loading && items.length === 0) {
     return (
       <div className="rounded-3xl bg-white/[0.05] backdrop-blur-xl border border-white/10 p-8 text-center text-white/70">
@@ -135,16 +200,26 @@ export default function ContentGrid({
     );
   }
 
+  /* ---------- Movie and TV Grid ---------- */
+
   return (
     <>
       <div className="flex flex-wrap gap-3 md:gap-x-4 md:gap-y-6 justify-center sm:justify-start">
         {items.map((m) => (
-          <MovieCard key={idOf(m)} movie={m} onClick={onOpenDetails} />
+          <MovieCard
+            key={idOf(m)}
+            movie={m}
+            onClick={onOpenDetails}
+          />
         ))}
       </div>
+
       <div ref={sentinel} className="h-10" />
+
       {loading && (
-        <p className="text-center text-white/50 text-sm py-4">Loading more…</p>
+        <p className="text-center text-white/50 text-sm py-4">
+          Loading more…
+        </p>
       )}
     </>
   );
